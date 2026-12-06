@@ -11,6 +11,8 @@ import { Tag } from '@/components/ui/tag';
 import { Text } from '@/components/ui/text';
 import { drillTarget, findDrill, formatDuration, useDrillBest, useDrillGame, useDrillRecords, type Drill } from '@/features/drills/drills';
 import { useLandscape } from '@/features/play/use-orientation';
+import { visionTestEnabled } from '@/features/vision/flags';
+import { VisionCameraLayer } from '@/features/vision/vision-camera';
 import { useTheme } from '@/theme/theme-provider';
 
 const W = '#FFFFFF';
@@ -28,7 +30,8 @@ function DrillGame({ d }: { d: Drill }) {
   useLandscape();
   const { colors } = useTheme();
   const { width, height } = useWindowDimensions();
-  const g = useDrillGame(d);
+  // Test derlemesinde şutları kamera + hoopsight motoru sayar (docs/09 adım 17)
+  const g = useDrillGame(d, { external: visionTestEnabled });
   const best = useDrillBest(d.id);
   const finish = useDrillRecords((s) => s.finish);
 
@@ -53,7 +56,7 @@ function DrillGame({ d }: { d: Drill }) {
 
   return (
     <View style={styles.flex}>
-      <CameraScene width={width} height={height} />
+      {visionTestEnabled ? <VisionCameraLayer onShot={(e) => g.shot(e.made)} /> : <CameraScene width={width} height={height} />}
       <Pressable style={StyleSheet.absoluteFill} accessibilityLabel={t('game.tapToPause')} onPress={g.pause} />
 
       <View style={styles.tag} pointerEvents="none">

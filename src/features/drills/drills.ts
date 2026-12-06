@@ -123,7 +123,8 @@ const COUNTDOWN = 5;
 const SHOT_EVERY_MS = 1600;
 const makeChance = (level: number) => 0.85 - level * 0.45;
 
-export function useDrillGame(d: Drill) {
+/** external: şutlar görüntü işlemeden `shot(made)` ile gelir (test derlemesi); yoksa sahte zamanlayıcı. */
+export function useDrillGame(d: Drill, opts: { external?: boolean } = {}) {
   const [phase, setPhase] = useState<DrillPhase>('countdown');
   const [countdown, setCountdown] = useState(COUNTDOWN);
   const [made, setMade] = useState(0);
@@ -166,27 +167,28 @@ export function useDrillGame(d: Drill) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase]);
 
+  const applyShot = (hit: boolean) => {
+    const nextShots = shots + 1;
+    const nextMade = made + (hit ? 1 : 0);
+    setShots(nextShots);
+    setMade(nextMade);
+    setLastShot({ made: hit, id: nextShots });
+    const done = d.kind === 'progress' ? nextMade >= d.spots.length : d.kind === 'fixed' ? nextShots >= drillTarget(d) : false;
+    if (done) {
+      const total = now();
+      clock.current.banked = total;
+      clock.current.startedAt = Date.now();
+      setElapsedMs(total);
+      setPhase('finished');
+    }
+  };
+
   useEffect(() => {
-    if (phase !== 'playing') return;
-    const id = setTimeout(() => {
-      const hit = Math.random() < makeChance(d.spots[spotIndex]!.level);
-      const nextShots = shots + 1;
-      const nextMade = made + (hit ? 1 : 0);
-      setShots(nextShots);
-      setMade(nextMade);
-      setLastShot({ made: hit, id: nextShots });
-      const done = d.kind === 'progress' ? nextMade >= d.spots.length : d.kind === 'fixed' ? nextShots >= drillTarget(d) : false;
-      if (done) {
-        const total = now();
-        clock.current.banked = total;
-        clock.current.startedAt = Date.now();
-        setElapsedMs(total);
-        setPhase('finished');
-      }
-    }, SHOT_EVERY_MS);
+    if (opts.external || phase !== 'playing') return;
+    const id = setTimeout(() => applyShot(Math.random() < makeChance(d.spots[spotIndex]!.level)), SHOT_EVERY_MS);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, made, shots]);
+  }, [phase, made, shots, opts.external]);
 
   return {
     phase,
@@ -198,6 +200,10 @@ export function useDrillGame(d: Drill) {
     spotIndex,
     /** fixed: bu noktada kalan şut. */
     shotsLeftAtSpot: d.kind === 'fixed' ? (d.shotsPerSpot ?? 1) - (shots % (d.shotsPerSpot ?? 1)) : 0,
+    /** Dış kaynaktan (görüntü işleme) şut; yalnızca oyun sürerken sayılır. */
+    shot: (hit: boolean) => {
+      if (phase === 'playing') applyShot(hit);
+    },
     /** timed: kalan süre (ms). */
     leftMs: Math.max(limitMs - elapsedMs, 0),
     pause: () =>
