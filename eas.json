@@ -20,7 +20,10 @@
     "preview": {
       "distribution": "internal",
       "environment": "preview",
-      "channel": "preview"
+      "channel": "preview",
+      "env": {
+        "EXPO_PUBLIC_VISION_TEST": "1"
+      }
     },
     "production": {
       "autoIncrement": true,

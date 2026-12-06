@@ -10,6 +10,7 @@ import { NavBar } from '@/components/navigation/nav-bar';
 import { SectionHeader } from '@/components/ui/section-header';
 import { SegmentControl } from '@/components/ui/segment-control';
 import { Text } from '@/components/ui/text';
+import { visionTestEnabled } from '@/features/vision/flags';
 import { useSession } from '@/features/auth/session-store';
 import { usePremium } from '@/features/premium/premium-store';
 import { useSettings, useSettingsLoad } from '@/features/settings/settings-store';
@@ -78,6 +79,7 @@ export default function Settings() {
         <SettingsRow icon="delete" label={t('settings.deleteAccount')} destructive onPress={() => router.push('/settings/delete')} />
       </View>
       {__DEV__ ? <SettingsRow icon="settings" label={t('system.devTitle')} onPress={() => router.push('/dev/states')} /> : null}
+      {visionTestEnabled ? <SettingsRow icon="settings" label="Görüntü işleme testi" onPress={() => router.push('/dev/vision')} /> : null}
       <Text variant="body/s" color="text/tertiary" style={styles.center}>
         {t('settings.version', { version: Constants.expoConfig?.version ?? '1.0.0' })}
       </Text>

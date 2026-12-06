@@ -1,0 +1,7 @@
+// Model dosyaları (.pte, ExecuTorch) uygulamaya varlık olarak gömülür: internetten indirme gerekmez.
+const { getDefaultConfig } = require('expo/metro-config');
+
+const config = getDefaultConfig(__dirname);
+config.resolver.assetExts.push('pte');
+
+module.exports = config;

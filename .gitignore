@@ -47,3 +47,6 @@ example
 /build-device/
 /build-*.log
 build-sim/
+
+# ExecuTorch modelleri (118 MB, YOLO ağırlıkları AGPL): depoya girmez, yerelde assets/models/<platform> altında durur
+/assets/models/

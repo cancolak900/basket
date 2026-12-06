@@ -39,6 +39,7 @@ export default function DevStates() {
       <ToggleRow label={t('system.devOnboardingSeen')} value={session.onboardingSeen} onChange={(v) => (v ? session.markOnboardingSeen() : session.resetOnboarding())} />
       <ToggleRow label={t('system.devAgeBlocked')} value={isAgeBlocked(session.ageBlockedUntil)} onChange={(v) => (v ? undefined : session.clearAgeBlock())} />
       <View style={styles.gap}>
+        <Button kind="outline" label="Görüntü işleme testi" onPress={() => router.push('/dev/vision')} />
         <Button kind="outline" label="F1" onPress={() => router.push({ pathname: '/premium', params: { reason: 'league', next: '/league/new' } })} />
         <Button kind="outline" label="F2" onPress={() => router.push('/notifications-permission')} />
         <Button kind="outline" label={t('system.devError')} onPress={() => setCrash(true)} />

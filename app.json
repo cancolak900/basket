@@ -23,7 +23,10 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "jamlabs.swish.app"
+      "package": "jamlabs.swish.app",
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
     },
     "web": {
       "output": "server",
@@ -70,10 +73,23 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Swish, şut formunu analiz etmek için kamerayı kullanır.",
+          "cameraPermission": "Swish, şutlarını saymak ve şut formunu analiz etmek için kamerayı kullanır. Görüntü telefonundan çıkmaz.",
           "microphonePermission": false,
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": false
+        }
+      ],
+      "react-native-blob-util",
+      "@kesha-antonov/react-native-background-downloader",
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "deploymentTarget": "17.0"
+          },
+          "android": {
+            "minSdkVersion": 26
+          }
         }
       ]
     ],

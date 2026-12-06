@@ -55,6 +55,7 @@ function RootStack() {
           <Stack.Screen name="notifications-permission" options={{ presentation: 'modal' }} />
           <Stack.Screen name="dev/states" options={{ presentation: 'card' }} />
           <Stack.Screen name="dev/components" />
+          <Stack.Screen name="dev/vision" options={{ gestureEnabled: false }} />
         </Stack.Protected>
         <Stack.Protected guard={!signedIn}>
           <Stack.Screen name="(auth)" />
