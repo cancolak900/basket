@@ -17,6 +17,8 @@ import { useAttempt } from '@/features/game/attempt-store';
 import { useMockGame } from '@/features/game/use-mock-game';
 import { mmss, zonesSummary } from '@/features/play/format';
 import { useLandscape } from '@/features/play/use-orientation';
+import { visionTestEnabled } from '@/features/vision/flags';
+import { VisionCameraLayer } from '@/features/vision/vision-camera';
 import { useTheme } from '@/theme/theme-provider';
 
 const W = '#FFFFFF';
@@ -34,7 +36,8 @@ function Game({ p, training }: { p: Playable; training?: string }) {
   useLandscape();
   const { colors } = useTheme();
   const { width, height } = useWindowDimensions();
-  const g = useMockGame(p, { training: training === '1' });
+  // Test derlemesinde şutları kamera + hoopsight motoru sayar; mağaza derlemesinde sahte motor (docs/09 adım 17)
+  const g = useMockGame(p, { training: training === '1', external: visionTestEnabled });
   const setLast = useAttempt((s) => s.setLast);
   const takeSession = useAttempt((s) => s.takeSession);
   const isC = p.type === 'CHALLENGE';
@@ -61,7 +64,7 @@ function Game({ p, training }: { p: Playable; training?: string }) {
 
   return (
     <View style={styles.flex}>
-      <CameraScene width={width} height={height} />
+      {visionTestEnabled ? <VisionCameraLayer onShot={(e) => g.shot(e.made, e.zone, e.valid === false && e.zone != null)} /> : <CameraScene width={width} height={height} />}
       <Pressable style={StyleSheet.absoluteFill} accessibilityLabel={t('game.tapToPause')} onPress={g.pause} />
 
       <View style={styles.tag} pointerEvents="none">

@@ -7,8 +7,9 @@ import { ZONES, type ZoneCode } from '@/data/zones';
 import type { Attempt, ZoneTally } from './attempt-store';
 import type { ShotEvent } from './game-service';
 
-// MOCK OYUN MOTORU: gerçek şut tespiti BasketVision'dan olay olarak gelecek (docs/06).
-// Burada şutlar zamanlayıcıyla taklit edilir: %70 basket, %8 sayılmadı (hak harcamaz).
+// OYUN MOTORU (kurallar + skor). Şutlar iki kaynaktan gelir:
+// - sahte (varsayılan): zamanlayıcıyla taklit, %70 basket, %8 sayılmadı (hak harcamaz)
+// - external: görüntü işleme (hoopsight motoru) `shot(made, zone)` ile verir (docs/09 adım 17)
 
 export type Phase = 'countdown' | 'playing' | 'paused' | 'finished';
 export type Alert = 'none' | 'playerLost' | 'phoneMoved';
@@ -17,7 +18,7 @@ export type LastShot = { kind: 'make' | 'miss' | 'invalid'; points: number; id: 
 const COUNTDOWN = 10;
 const SHOT_EVERY_MS = 2200;
 
-export function useMockGame(p: Playable, opts: { countdownSec?: number; training?: boolean } = {}) {
+export function useMockGame(p: Playable, opts: { countdownSec?: number; training?: boolean; external?: boolean } = {}) {
   const [phase, setPhase] = useState<Phase>('countdown');
   const [countdown, setCountdown] = useState(opts.countdownSec ?? COUNTDOWN);
   const [alert, setAlert] = useState<Alert>('none');
@@ -68,22 +69,20 @@ export function useMockGame(p: Playable, opts: { countdownSec?: number; training
     if (made) counters.current.made += 1;
   }, []);
 
-  // Şut simülasyonu
-  useEffect(() => {
-    if (phase !== 'playing' || alert !== 'none') return;
-    const id = setTimeout(() => {
-      const roll = Math.random();
+  // Tek şutu kurallara göre işler. invalid: bölge dışı vb. (hak harcamaz). zone: motorun bulduğu bölge (yoksa
+  // challenge'da adımın hedef bölgesi; zamana karşıda saha kalibrasyonu gelene kadar izin verilen ilk bölge).
+  const applyShot = useCallback(
+    (made: boolean, zoneIn?: ZoneCode | null, invalid = false) => {
       const seq = ++counters.current.seq;
-      if (roll < 0.08) {
-        // Sayılmayan şut: bölge dışı (ör. boyalı alan), hak harcamaz.
+      if (invalid) {
         events.current.push({ t: Date.now() - startedAt.current, zone: null, made: false, valid: false });
         counters.current.invalid += 1;
         setLastShot({ kind: 'invalid', points: 0, id: seq });
         return;
       }
-      const made = roll < 0.78;
       if (isChallenge) {
-        const zone = currentZone!;
+        const zone = zoneIn ?? currentZone;
+        if (!zone) return;
         record(zone, made);
         const pts = made ? ZONES[zone].value : 0;
         if (made) setScore((s) => s + pts);
@@ -94,18 +93,32 @@ export function useMockGame(p: Playable, opts: { countdownSec?: number; training
           setStepIndex((i) => i + 1);
         } else setShotsInStep((n) => n + 1);
       } else {
-        // "Aynı bölgeden art arda sayılmaz" kuralı varsa sahte oyuncu bölge değiştirir.
-        const zones = p.noRepeatZone && p.allowedZones.length > 1 ? p.allowedZones.filter((z) => z !== lastZone.current) : p.allowedZones;
-        const zone = zones[Math.floor(Math.random() * zones.length)] as ZoneCode;
+        let zone = zoneIn ?? null;
+        if (!zone) {
+          // "Aynı bölgeden art arda sayılmaz" kuralı varsa sahte oyuncu bölge değiştirir.
+          const zones = p.noRepeatZone && p.allowedZones.length > 1 ? p.allowedZones.filter((z) => z !== lastZone.current) : p.allowedZones;
+          zone = (opts.external ? zones[0] : zones[Math.floor(Math.random() * zones.length)]) as ZoneCode;
+        }
         lastZone.current = zone;
         record(zone, made);
         const pts = made ? ZONES[zone].value : 0;
         if (made) setScore((s) => s + pts);
         setLastShot({ kind: made ? 'make' : 'miss', points: pts, id: seq });
       }
+    },
+    [isChallenge, currentZone, shotsInStep, stepShots, p, record, opts.external],
+  );
+
+  // Şut simülasyonu (yalnızca sahte kaynakta)
+  useEffect(() => {
+    if (opts.external || phase !== 'playing' || alert !== 'none') return;
+    const id = setTimeout(() => {
+      const roll = Math.random();
+      if (roll < 0.08) applyShot(false, null, true);
+      else applyShot(roll < 0.78);
     }, SHOT_EVERY_MS);
     return () => clearTimeout(id);
-  }, [phase, alert, isChallenge, currentZone, shotsInStep, stepShots, p, record, lastShot]);
+  }, [phase, alert, applyShot, lastShot, opts.external]);
 
   // Bitiş
   const challengeDone = isChallenge && stepIndex >= p.steps.length;
@@ -142,6 +155,10 @@ export function useMockGame(p: Playable, opts: { countdownSec?: number; training
     resume: () => setPhase(countdown > 0 ? 'countdown' : 'playing'),
     clearAlert: () => setAlert('none'),
     simulate: (a: Alert) => setAlert(a),
+    /** Dış kaynaktan (görüntü işleme) şut; yalnızca oyun sürerken sayılır. */
+    shot: (made: boolean, zone?: ZoneCode | null, invalid = false) => {
+      if (effectivePhase === 'playing' && alert === 'none') applyShot(made, zone, invalid);
+    },
     attempt,
   };
 }

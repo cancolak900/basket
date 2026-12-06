@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Logo } from '@/components/brand/logo';
 import { Button } from '@/components/ui/button';
+import { visionTestEnabled } from '@/features/vision/flags';
 import { Checkbox } from '@/components/ui/checkbox';
 import { SocialButton } from '@/components/ui/social-button';
 import { Text } from '@/components/ui/text';
@@ -99,6 +100,7 @@ export default function SignIn() {
         ) : null}
 
         <Button kind="text" label={t('auth.haveAccount')} onPress={() => router.push('/email-sign-in')} style={styles.center} />
+        {visionTestEnabled ? <Button kind="text" label="Görüntü işleme testi" onPress={() => router.push('/dev/vision')} style={styles.center} /> : null}
       </View>
     </View>
   );
