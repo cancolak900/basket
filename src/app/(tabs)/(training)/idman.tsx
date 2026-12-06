@@ -63,6 +63,7 @@ function ShootTab() {
             title={g.title}
             meta={g.description}
             icon={g.icon}
+            diagram={g.diagram}
             tone={g.drillId ? 'lime' : 'neutral'}
             soonLabel={g.drillId ? undefined : t('idman.soon')}
             onPress={g.drillId ? () => router.push({ pathname: '/drill/[id]', params: { id: g.drillId! } }) : undefined}

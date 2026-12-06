@@ -1,3 +1,4 @@
+import type { CourtDiagramKind } from '@/components/cards/court-diagram';
 import type { IconName } from '@/components/icon/icon';
 
 // İdman sekmesinin içeriği: Şut, Dribbling, Dayanıklılık.
@@ -22,6 +23,8 @@ export type IdmanGame = {
   title: string;
   description: string;
   icon: IconName;
+  /** Kartta ikon yerine gösterilen yarım saha şeması. */
+  diagram?: CourtDiagramKind;
   /** İdman oyunu (features/drills): kişisel rekor, sıralamaya girmez. Yoksa "Yakında". */
   drillId?: string;
 };
@@ -37,6 +40,7 @@ export const SHOOT_GAMES: IdmanGame[] = [
     title: 'Yıldız oyunu',
     description: '10 nokta, her noktadan 2 şut: önce orta mesafe, sonra üçlük.',
     icon: 'star',
+    diagram: 'star',
     drillId: 'yildiz',
   },
   {
@@ -44,6 +48,7 @@ export const SHOOT_GAMES: IdmanGame[] = [
     title: 'Bir adım geri',
     description: 'Turnikeden üçlüğe, sonra geri turnikeye: her basketten sonra bir adım.',
     icon: 'step-back',
+    diagram: 'step-back',
     drillId: 'step-back',
   },
   {
@@ -51,6 +56,7 @@ export const SHOOT_GAMES: IdmanGame[] = [
     title: 'Dünya turu',
     description: 'Köşeden köşeye 5 üçlük noktası: basket atmadan sonrakine geçme.',
     icon: 'globe',
+    diagram: 'world-tour',
     drillId: 'dunya-turu',
   },
   {
@@ -58,6 +64,7 @@ export const SHOOT_GAMES: IdmanGame[] = [
     title: '60 saniye',
     description: 'Bir dakikada olabildiğince çok basket.',
     icon: 'timer',
+    diagram: 'sixty',
     drillId: '60-saniye',
   },
 ];

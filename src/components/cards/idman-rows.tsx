@@ -1,6 +1,7 @@
 import { Image } from 'expo-image';
 import { StyleSheet, View } from 'react-native';
 
+import { CourtDiagram, type CourtDiagramKind } from '@/components/cards/court-diagram';
 import { Icon, type IconName } from '@/components/icon/icon';
 import { Card } from '@/components/ui/card';
 import { IconTile } from '@/components/ui/icon-tile';
@@ -13,20 +14,22 @@ type RowProps = {
   meta: string;
   icon: IconName;
   tone?: 'neutral' | 'brand' | 'lime';
+  /** Verilirse ikon karosu yerine yarım saha şeması çizilir. */
+  diagram?: CourtDiagramKind;
   /** Verilirse sağda "Yakında" etiketi gösterilir ve satır dokunulamaz. */
   soonLabel?: string;
   onPress?: () => void;
 };
 
 /** İdman · oyun ve bölüm satırı (Challenge List Item'ın sade hali). */
-export function IdmanRow({ title, meta, icon, tone = 'neutral', soonLabel, onPress }: RowProps) {
+export function IdmanRow({ title, meta, icon, tone = 'neutral', diagram, soonLabel, onPress }: RowProps) {
   const pressable = !soonLabel && onPress;
   return (
     <Card
       onPress={pressable ? onPress : undefined}
       accessibilityLabel={`${title}, ${meta}`}
       style={styles.row}>
-      <IconTile icon={icon} tone={tone} />
+      {diagram ? <CourtDiagram kind={diagram} width={80} /> : <IconTile icon={icon} tone={tone} />}
       <View style={styles.text}>
         <Text variant="body/l">{title}</Text>
         <Text variant="body/s" color="text/tertiary">
