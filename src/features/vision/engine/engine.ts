@@ -1,0 +1,239 @@
+/* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
+// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ f0f0cfb. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// Karar motoru. M0 iskeleti: uçtan uca akış çalışır; P3 (Kalman/parabol), P6 (atış türü) ve
+// P7 (zamansal sınıflandırıcı) M2/M5'te bu iskeletin içine yerleşir.
+
+import type { EngineConfig } from './config';
+import { applyHomography } from './geometry';
+import type { Ambiguity, Calibration, Detection, FrameInput, ShotEvent, ShotType, Vec2 } from './types';
+import { classifyZone } from './zones';
+
+type Box = { x1: number; y1: number; x2: number; y2: number };
+type RimPhase = 'idle' | 'above';
+export type EngineStatus = 'ok' | 'paused_camera_moved' | 'no_calibration';
+export type EngineOptions = { mode?: 'normal' | 'free_throw'; allowedZones?: string[] };
+
+function best(dets: Detection[], cls: string, minScore: number): Detection | undefined {
+  let b: Detection | undefined;
+  for (const d of dets) if (d.cls === cls && d.score >= minScore && (!b || d.score > b.score)) b = d;
+  return b;
+}
+
+/** y = a t² + b t + c en küçük kareler (t saniye). */
+export function fitParabola(pts: Array<[number, number, number]>): [number, number, number] | undefined {
+  if (pts.length < 3) return undefined;
+  const t0 = pts[0]![0];
+  let s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, y0 = 0, y1 = 0, y2 = 0;
+  for (const [t, , y] of pts) {
+    const u = (t - t0) / 1000;
+    s0++; s1 += u; s2 += u * u; s3 += u ** 3; s4 += u ** 4; y0 += y; y1 += u * y; y2 += u * u * y;
+  }
+  // [s4 s3 s2; s3 s2 s1; s2 s1 s0] [a b c] = [y2 y1 y0]
+  const det = (m: number[]) => m[0]! * (m[4]! * m[8]! - m[5]! * m[7]!) - m[1]! * (m[3]! * m[8]! - m[5]! * m[6]!) + m[2]! * (m[3]! * m[7]! - m[4]! * m[6]!);
+  const M = [s4, s3, s2, s3, s2, s1, s2, s1, s0];
+  const D = det(M);
+  if (Math.abs(D) < 1e-12) return undefined;
+  const col = (i: number) => { const m = M.slice(); m[i] = y2; m[i + 3] = y1; m[i + 6] = y0; return det(m) / D; };
+  return [col(0), col(1), col(2)];
+}
+
+export class BasketEngine {
+  private cfg: EngineConfig;
+  private opts: EngineOptions;
+  private calib?: Calibration;
+  private rim?: Box;
+  private track: Array<[number, number, number, number]> = []; // [t, x, y, genişlik] görüntü pikseli
+  private cooldownUntil = -Infinity;
+  private rimCandidate?: Box;
+  private rimJump = 0;
+  /** Şut sırasında çember kutusu alt kenarının en büyük sapması / çember genişliği (file hareketi). */
+  private netMax = 0;
+  /** Kamera değişimi sayısı (çember yeni konuma alındı). */
+  rimMoves = 0;
+  private phase: RimPhase = 'idle';
+  private tAbove = 0;
+  private lastBallT = -Infinity;
+  private feetCourt: Vec2[] = [];
+  private shotFeet: Vec2[] = [];
+  private shotLine?: FrameInput['lineObservation'];
+  private stats = { shots: 0, ambiguous: 0 };
+  status: EngineStatus = 'no_calibration';
+
+  constructor(cfg: EngineConfig, opts: EngineOptions = {}, calib?: Calibration) {
+    this.cfg = cfg;
+    this.opts = opts;
+    if (calib) this.setCalibration(calib);
+  }
+
+  setCalibration(c: Calibration): void {
+    this.calib = c;
+    this.rim = { ...c.rim };
+    this.status = 'ok';
+  }
+
+  /** Görselleştirme/hata ayıklama için iç durum (uygulama ve replay arayüzü kullanabilir). */
+  debugState(): { phase: RimPhase; rim?: Box; track: Array<[number, number, number, number]>; cooldown: boolean; t?: number } {
+    const last = this.track[this.track.length - 1];
+    return { phase: this.phase, rim: this.rim, track: this.track, cooldown: (last?.[0] ?? -Infinity) < this.cooldownUntil, t: last?.[0] };
+  }
+
+  /** Bir denemedeki belirsiz şut oranı uyarı eşiğini aştı mı (§5). */
+  get ambiguousWarning(): boolean {
+    return this.stats.shots >= 5 && this.stats.ambiguous / this.stats.shots > this.cfg.session.ambiguousWarnRate;
+  }
+
+  push(f: FrameInput): ShotEvent[] {
+    if (f.driftPx !== undefined && f.driftPx > this.cfg.drift.maxPx) {
+      this.status = 'paused_camera_moved'; // §5: oyun duraklatılır, yeniden kalibrasyon
+      this.reset();
+      return [];
+    }
+    if (!this.calib || this.status !== 'ok') return [];
+    const { classes, minScore } = this.cfg.detector;
+
+    if (f.feet?.length) this.feetCourt = f.feet.map((p) => applyHomography(this.calib!.H, p));
+    this.trackRim(best(f.detections, classes.rim, minScore.rim));
+
+    const ball = best(f.detections, classes.ball, minScore.ball);
+    if (ball) {
+      this.track.push([f.t, (ball.x1 + ball.x2) / 2, (ball.y1 + ball.y2) / 2, ball.x2 - ball.x1]);
+      this.lastBallT = f.t;
+    }
+    const minT = f.t - this.cfg.shot.windowMs;
+    while (this.track.length && this.track[0]![0] < minT) this.track.shift();
+
+    return this.stepRim(f);
+  }
+
+  /**
+   * Çember takibi: yakın tespitlerle yumuşak güncelleme (küçük kayma); art arda `jumpFrames` kare uzakta
+   * görülürse kamera değişti sayılır, çember yeni konuma alınır ve yarım şut silinir.
+   */
+  private trackRim(d: Detection | undefined): void {
+    if (!d || !this.rim) return;
+    const { alpha, jumpFrames, maxShift } = this.cfg.rimTrack;
+    const r = this.rim;
+    const w = r.x2 - r.x1;
+    const dist = Math.hypot((d.x1 + d.x2 - r.x1 - r.x2) / 2, (d.y1 + d.y2 - r.y1 - r.y2) / 2);
+    const sizeOk = (d.x2 - d.x1) > 0.5 * w && (d.x2 - d.x1) < 2 * w;
+    if (dist <= maxShift * w && sizeOk) {
+      this.rimJump = 0;
+      // File sallanınca dedektörün çember kutusunun alt kenarı oynar: şut sırasında bu sapma ölçülür.
+      if (this.phase === 'above') this.netMax = Math.max(this.netMax, Math.abs(d.y2 - r.y2) / w);
+      if (this.phase === 'idle') {
+        r.x1 += alpha * (d.x1 - r.x1); r.y1 += alpha * (d.y1 - r.y1);
+        r.x2 += alpha * (d.x2 - r.x2); r.y2 += alpha * (d.y2 - r.y2);
+      }
+      return;
+    }
+    const near = this.rimCandidate && Math.hypot((d.x1 + d.x2 - this.rimCandidate.x1 - this.rimCandidate.x2) / 2,
+      (d.y1 + d.y2 - this.rimCandidate.y1 - this.rimCandidate.y2) / 2) <= maxShift * (d.x2 - d.x1);
+    this.rimCandidate = { x1: d.x1, y1: d.y1, x2: d.x2, y2: d.y2 };
+    this.rimJump = near ? this.rimJump + 1 : 1;
+    if (this.rimJump >= jumpFrames) {
+      this.rim = { ...this.rimCandidate };
+      this.rimJump = 0;
+      this.rimMoves++;
+      this.reset();
+    }
+  }
+
+  /** P7 durum makinesi (basit sürüm): çemberin üstü -> çember düzlemini içeriden geçiş -> altı. */
+  private stepRim(f: FrameInput): ShotEvent[] {
+    const rim = this.rim!;
+    const w = rim.x2 - rim.x1;
+    const cx = (rim.x1 + rim.x2) / 2;
+    // Boyut kapısı: çember yakınındaki top çemberle uyumlu boyutta olmalı (gerçekte ≈ 0,53 × çember).
+    // Kameraya yakın top görüntüde çemberin üstünde görünebilir; büyüklüğünden elenir (derinlik ipucu).
+    const ok = (p: [number, number, number, number]) => p[3] <= this.cfg.made.maxBallRimRatio * w;
+    const okTrack = this.track.filter(ok);
+    const last = okTrack[okTrack.length - 1];
+
+    if (this.phase === 'idle') {
+      if (f.t < this.cooldownUntil) return [];
+      if (last && last[0] === f.t && last[2] < rim.y1 && Math.abs(last[1] - cx) < 1.5 * w) {
+        this.phase = 'above';
+        this.tAbove = f.t;
+        this.netMax = 0;
+        this.shotFeet = this.feetCourt.slice();
+        this.shotLine = f.lineObservation;
+      }
+      return [];
+    }
+
+    // above
+    const m = this.cfg.made;
+    /**
+     * Top fileye girince çoğu zaman görünmez olur. Son görüldüğü yer çemberin hemen üstünde, çember hizasında
+     * ve aşağı iniyorsa VE bu sırada file hareket ettiyse basket sayılır (§2: file hareketi belirleyici ipucu).
+     */
+    const throughNet = (p?: [number, number, number, number], q?: [number, number, number, number]): boolean =>
+      !!p && !!q && p[2] > q[2] && p[1] > rim.x1 - 0.1 * w && p[1] < rim.x2 + 0.1 * w &&
+      p[2] > rim.y1 - 1.5 * w && p[2] < rim.y2 && this.netMax >= m.netMotionMin;
+    const netConf = () => Math.min(0.95, 0.86 + this.netMax / 2);
+    if (f.t - this.tAbove > m.rimTimeoutMs) return [this.resolve(f.t, false, 0.5, ['rim_depth'])];
+    // Yüksek atışta top kısa süre kadraj/kırpıntı dışına çıkar; bu süre kadar beklenir.
+    if (f.t - this.lastBallT > m.ballLostMs) {
+      const [p, q] = [okTrack[okTrack.length - 1], okTrack[okTrack.length - 2]];
+      return throughNet(p, q) ? [this.resolve(f.t, true, netConf(), [])] : [this.resolve(f.t, false, 0.5, ['ball_lost'])];
+    }
+    if (!last || last[0] !== f.t) return [];
+    const yMid = (rim.y1 + rim.y2) / 2;
+    const prev = okTrack[okTrack.length - 2];
+    if (prev && prev[2] < yMid && last[2] >= yMid && Math.hypot(last[1] - prev[1], last[2] - prev[2]) > m.maxJumpRim * w) {
+      // Top görünmezken çok uzağa sıçramış (fileye girip yerde yeniden görülmüş): düz çizgiyle geçiş hesaplanmaz.
+      const before = okTrack[okTrack.length - 3];
+      return throughNet(prev, before) ? [this.resolve(f.t, true, netConf(), [])] : [this.resolve(f.t, false, 0.5, ['ball_lost'])];
+    }
+    if (prev && prev[2] < yMid && last[2] >= yMid) {
+      const k = (yMid - prev[2]) / (last[2] - prev[2]);
+      const xCross = prev[1] + k * (last[1] - prev[1]);
+      const inside = xCross > rim.x1 && xCross < rim.x2;
+      if (!inside) return [this.resolve(f.t, false, 0.9, [])];
+      // Kamera arkada: ön/arka çember derinliği ayırt edilemez (§2). Merkeze yakın geçiş daha güvenilir.
+      const conf = Math.abs(xCross - cx) < 0.35 * w ? 0.9 : 0.6;
+      return [this.resolve(f.t, true, conf, conf < this.cfg.made.minConfidence ? ['rim_depth'] : [])];
+    }
+    return [];
+  }
+
+  private resolve(t: number, crossedInside: boolean, conf: number, amb: Ambiguity[]): ShotEvent {
+    const shotType: ShotType = this.opts.mode === 'free_throw' ? 'free_throw' : 'jump_shot';
+    const z = classifyZone(this.shotFeet, shotType, this.cfg, this.shotLine);
+    // §5: basket kararı belirsizse ıska.
+    const made = crossedInside && conf >= this.cfg.made.minConfidence;
+    const ambiguity = [...amb, ...z.ambiguity];
+    let valid = z.valid;
+    let violation = z.violation;
+    if (valid && z.zone && this.opts.allowedZones && !this.opts.allowedZones.includes(z.zone)) {
+      valid = false;
+      violation = 'zone_not_allowed';
+    }
+    const pts = this.track.slice(-40).map(([t, x, y]) => [t, x, y] as [number, number, number]);
+    const ev: ShotEvent = {
+      t,
+      shotType,
+      zone: z.zone,
+      valid,
+      ...(violation ? { violation } : {}),
+      made,
+      // conf.made = basket olma olasılığı (0-1). player: oyuncu kilidi P5'te gelecek.
+      conf: { made: crossedInside ? conf : 1 - conf, zone: z.conf, player: 1 },
+      line: z.line,
+      ...(ambiguity.length ? { ambiguity } : {}),
+      feet: this.shotFeet,
+      track: { pts, parabola: fitParabola(pts) },
+    };
+    this.stats.shots++;
+    if (ambiguity.length) this.stats.ambiguous++;
+    this.phase = 'idle';
+    this.track = [];
+    this.cooldownUntil = t + this.cfg.shot.cooldownMs;
+    return ev;
+  }
+
+  private reset(): void {
+    this.phase = 'idle';
+    this.track = [];
+  }
+}

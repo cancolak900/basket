@@ -1,36 +1,49 @@
 import { Asset } from 'expo-asset';
 import { useEffect, useState } from 'react';
+import type { ObjectDetectorModel } from 'react-native-executorch';
 
-// Modeller uygulamaya gömülü (assets/models/<platform>). İnternetten indirme yok: bazı ağlar huggingface.co'yu
-// engelliyor, sahada da internet olmayabilir. Kaynak ve sha256: Hugging Face software-mansion (docs/09 adım 18).
-// NOT: YOLO26 ağırlıkları AGPL — yalnızca prototip; yayından önce Apache/MIT modele geçilecek.
-import { BUNDLED } from './model-table';
+import { BUNDLED, TIER } from './model-table';
 
-export type ModelKey = keyof typeof BUNDLED;
-export const MODEL_KEYS = Object.keys(BUNDLED) as ModelKey[];
+// Basket motorunun dedektörleri (hoopsight; RF-DETR Nano, Apache-2.0). Şimdilik uygulamaya gömülü;
+// sonraki adımda manifest ile uzaktan güncellenecek (hoopsight brief §9.6).
+// Çıkış sözleşmesi (§9.1): forward f32[1,3,H,W] -> kutular [N,4] xyxy, skorlar [N], sınıflar [N]; NMS uygulamada.
 
-type Config = (typeof BUNDLED)[ModelKey]['base'];
+export const LABELS = ['ball', 'rim', 'backboard', 'net', 'player', '__none_5'] as const;
+export type Label = (typeof LABELS)[number];
+export { TIER };
+export type Role = keyof typeof BUNDLED;
 
-/** Gömülü modelin yerel dosya yolunu çözer; hazır olana kadar `config` null. */
-export function useBundledModel(key: ModelKey): { config: Config | null; error?: string } {
-  const [state, setState] = useState<{ key: ModelKey; config: Config | null; error?: string }>({ key, config: null });
+const OPTS = {
+  labels: LABELS,
+  boxFormat: 'xyxy',
+  resizeMode: 'letterbox',
+  interpolation: 'linear',
+  padValue: 114,
+  normalizeOpts: { alpha: 1 / 255, beta: 0 },
+  defaultConfidenceThreshold: 0.25,
+  defaultIouThreshold: 0.5,
+} as const;
 
+export type DetectorConfig = ObjectDetectorModel<'xyxy', Label>;
+export const MODEL_VERSION = `${BUNDLED.full.name}${BUNDLED.crop.name !== BUNDLED.full.name ? `+${BUNDLED.crop.name}` : ''}@${TIER}`;
+
+async function localPath(asset: number): Promise<string> {
+  const a = await Asset.fromModule(asset).downloadAsync(); // geliştirmede Metro'dan önbelleğe kopyalar; derlemede pakette
+  // ExecuTorch düz dosya yolu ister: "file://" öneki akışı bozar
+  return decodeURIComponent((a.localUri ?? a.uri).replace(/^file:\/\//, ''));
+}
+
+/** Gömülü dedektörlerin yapılandırması; hazır olana kadar null. */
+export function useBundledDetectors(): { full: DetectorConfig | null; crop: DetectorConfig | null; error?: string } {
+  const [state, setState] = useState<{ full: DetectorConfig | null; crop: DetectorConfig | null; error?: string }>({ full: null, crop: null });
   useEffect(() => {
     let alive = true;
-    const { asset, base } = BUNDLED[key];
-    Asset.fromModule(asset)
-      .downloadAsync() // geliştirmede Metro'dan önbelleğe kopyalar; derlemede zaten pakette
-      .then((a) => {
-        const uri = a.localUri ?? a.uri;
-        // ExecuTorch düz dosya yolu ister: "file://" öneki akışı bozar
-        const path = decodeURIComponent(uri.replace(/^file:\/\//, ''));
-        if (alive) setState({ key, config: { ...base, modelPath: path } as Config });
-      })
-      .catch((e: unknown) => alive && setState({ key, config: null, error: String(e) }));
+    Promise.all([localPath(BUNDLED.full.asset), localPath(BUNDLED.crop.asset)])
+      .then(([f, c]) => alive && setState({ full: { modelPath: f, modelOpts: OPTS } as DetectorConfig, crop: { modelPath: c, modelOpts: OPTS } as DetectorConfig }))
+      .catch((e: unknown) => alive && setState({ full: null, crop: null, error: String(e) }));
     return () => {
       alive = false;
     };
-  }, [key]);
-
-  return state.key === key ? state : { config: null };
+  }, []);
+  return state;
 }

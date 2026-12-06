@@ -1,0 +1,61 @@
+/* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
+// OTOMATİK KOPYA: hoopsight/engine/src/types.ts @ f0f0cfb. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// Brief §9.2–9.3 veri tipleri. Bağımlılıksız; worklet, Node ve web'de aynı.
+
+export type Vec2 = { x: number; y: number };
+
+export type ZoneCode =
+  | 'SOL_KOSE_3' | 'SOL_KANAT_3' | 'TEPE_3' | 'SAG_KANAT_3' | 'SAG_KOSE_3'
+  | 'SOL_KOSE_2' | 'SOL_KANAT_2' | 'TEPE_2' | 'SAG_KANAT_2' | 'SAG_KOSE_2'
+  | 'SERBEST';
+
+export type ShotType = 'jump_shot' | 'layup' | 'dunk' | 'free_throw' | 'tip_in';
+export type LineState = 'behind' | 'uncertain' | 'on_or_inside';
+export type Violation =
+  | 'line_touch' | 'zone_uncertain' | 'zone_not_allowed' | 'ft_line_cross' | 'player_lost' | 'camera_moved';
+export type Ambiguity =
+  | 'rim_depth' | 'line_uncertain' | 'player_lost' | 'ball_lost' | 'zone_boundary' | 'no_calibration' | 'no_feet';
+
+/** Görüntü pikselinde tespit (dedektör çıktısı, letterbox'tan geri ölçeklenmiş). */
+export type Detection = { cls: string; score: number; x1: number; y1: number; x2: number; y2: number };
+
+/** Kare başına motor girdisi (§9.2). */
+export type FrameInput = {
+  /** Oyun başından ms. */
+  t: number;
+  detections: Detection[];
+  /** Şutörün ayak noktaları (görüntü pikseli): taban/ayak ucu; P5 çıktısı. */
+  feet?: Vec2[];
+  /** P8 görüntü örtme testi sonucu (varsa). */
+  lineObservation?: LineState;
+  /** IMU özeti: son kareden beri dönüş (derece). */
+  imu?: { rotDeg: number };
+  /** P9: statik arka plan noktalarının ortalama kayması (piksel). */
+  driftPx?: number;
+};
+
+/** Kalibrasyon: görüntü -> saha (metre) homografisi ve çember. */
+export type Calibration = {
+  /** 3x3, satır öncelikli, görüntü pikseli -> saha metre. */
+  H: number[];
+  /** Çember kutusu (görüntü pikseli). */
+  rim: { x1: number; y1: number; x2: number; y2: number };
+  imageWidth: number;
+  imageHeight: number;
+};
+
+export type ShotEvent = {
+  t: number;
+  shotType: ShotType;
+  zone: ZoneCode | null;
+  valid: boolean;
+  violation?: Violation;
+  made: boolean;
+  conf: { made: number; zone: number; player: number };
+  line: LineState;
+  ambiguity?: Ambiguity[];
+  /** Atış anındaki iki ayak noktası (saha, metre). */
+  feet: Vec2[];
+  /** Saha düzleminde 20–40 noktalık top izi + parabol (görüntü düzleminde y = a t² + b t + c). */
+  track: { pts: Array<[number, number, number]>; parabola?: [number, number, number] };
+};

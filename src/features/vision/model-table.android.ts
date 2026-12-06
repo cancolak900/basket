@@ -1,12 +1,9 @@
-import { models } from 'react-native-executorch';
-
-// Android: XNNPACK (işlemci, her cihazda) ve Vulkan (ekran kartı). iOS karşılığı model-table.ts.
+// Android: XNNPACK int8 (işlemci). Tam kare 256, pota kırpıntısı 160 girdi (engine.json roi.tiers.xnnpack).
+// Redmi Note 14 Pro: tam kare ~60 ms, kırpıntı ~30 ms; 2 dk sürekli testte kırpıntı 23–28 Hz.
 /* eslint-disable @typescript-eslint/no-require-imports -- Metro varlıkları require ile gömülür */
+export const TIER = 'xnnpack' as const;
 export const BUNDLED = {
-  'YOLO26n-384 CPU': { asset: require('../../../assets/models/android/yolo26n_384_xnnpack_int8.pte'), base: models.objectDetection.YOLO26.NANO.SIZE_384.XNNPACK_INT8 },
-  'YOLO26n-640 CPU': { asset: require('../../../assets/models/android/yolo26n_640_xnnpack_int8.pte'), base: models.objectDetection.YOLO26.NANO.SIZE_640.XNNPACK_INT8 },
-  'YOLO26n-640 GPU': { asset: require('../../../assets/models/android/yolo26n_640_vulkan_fp16.pte'), base: models.objectDetection.YOLO26.NANO.SIZE_640.VULKAN_FP16 },
-  'YOLO26s-640 CPU': { asset: require('../../../assets/models/android/yolo26s_640_xnnpack_int8.pte'), base: models.objectDetection.YOLO26.SMALL.SIZE_640.XNNPACK_INT8 },
-  'YOLO26s-640 GPU': { asset: require('../../../assets/models/android/yolo26s_640_vulkan_fp16.pte'), base: models.objectDetection.YOLO26.SMALL.SIZE_640.VULKAN_FP16 },
+  full: { asset: require('../../../assets/models/android/p2_r256_int8_xnnpack.pte'), name: 'p2_r256_int8', input: 256 },
+  crop: { asset: require('../../../assets/models/android/p2_r160_int8_xnnpack.pte'), name: 'p2_r160_int8', input: 160 },
 } as const;
 /* eslint-enable @typescript-eslint/no-require-imports */

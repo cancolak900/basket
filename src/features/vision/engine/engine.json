@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "court": {
+    "_note": "Saha koordinatı (metre): orijin = çemberin zemin izdüşümü, +x = oyuncunun sağı (potaya bakarken), +y = dip çizgiden sahaya doğru.",
+    "rimToBaseline": 1.575,
+    "threePointRadius": 6.75,
+    "threePointCornerX": 6.6,
+    "freeThrowLineY": 4.225,
+    "freeThrowCircleRadius": 1.8,
+    "paintHalfWidth": 2.45,
+    "lineWidth": 0.05
+  },
+  "zones": {
+    "angles": [
+      {
+        "name": "SAG_KOSE",
+        "from": 0,
+        "to": 25
+      },
+      {
+        "name": "SAG_KANAT",
+        "from": 25,
+        "to": 65
+      },
+      {
+        "name": "TEPE",
+        "from": 65,
+        "to": 115
+      },
+      {
+        "name": "SOL_KANAT",
+        "from": 115,
+        "to": 155
+      },
+      {
+        "name": "SOL_KOSE",
+        "from": 155,
+        "to": 180
+      }
+    ],
+    "_codeNote": "Bölge kodu = name + \"_3\" | \"_2\"; serbest atış = SERBEST.",
+    "boundaryBandDeg": 3,
+    "maxBeyondThreeM": 2.0,
+    "_lineNote": "Ayak noktası çizgi kenarından lineUncertainM içindeyse geometri 'uncertain' der; imageTestRangeM içinde görüntü örtme testi (P8) belirleyicidir.",
+    "lineUncertainM": 0.05,
+    "imageTestRangeM": 0.15
+  },
+  "made": {
+    "_note": "Belirsiz = ıska (brief §5). Eşik ıskaya eğilimli.",
+    "minConfidence": 0.85,
+    "rimTimeoutMs": 3000,
+    "_ratioNote": "Top genişliği / çember genişliği üst sınırı (gerçek ≈ 0,53). Kameraya yakın, büyük görünen topu eler.",
+    "maxBallRimRatio": 1.0,
+    "_lostNote": "Top görünmezse şutun ıska sayılmadan önce beklenen süre (yüksek atışta top kadrajdan çıkar).",
+    "ballLostMs": 1200,
+    "_netNote": "Top fileye girip görünmez olursa: çember kutusu alt kenarı sapması / çember genişliği bu değeri geçerse (file sallandı) basket. maxJumpRim: ardışık iki top noktası arası çember genişliğinin bu katından fazlaysa aradan geçiş hesaplanmaz.",
+    "netMotionMin": 0.12,
+    "maxJumpRim": 3.0
+  },
+  "shot": {
+    "minTrackPoints": 6,
+    "windowMs": 2500,
+    "_cooldownNote": "Bir şut sonuçlandıktan sonra yeni şut başlatılmayan süre (aynı şutun çift sayılmasını önler).",
+    "cooldownMs": 1200
+  },
+  "rimTrack": {
+    "_note": "Çember konumu tespitlerden güncellenir. maxShift: çember genişliği cinsinden yakınlık; jumpFrames: art arda bu kadar kare uzakta görülürse kamera değişti sayılır.",
+    "alpha": 0.1,
+    "jumpFrames": 8,
+    "maxShift": 0.6
+  },
+  "drift": {
+    "maxPx": 5,
+    "autoCorrectMaxPx": 2
+  },
+  "session": {
+    "ambiguousWarnRate": 0.2
+  },
+  "roi": {
+    "_note": "Şut penceresinde çember + top çevresinden native kırpıntı (uzak top). Tam kare boştayken 5 Hz.",
+    "modelInput": 384,
+    "cropSize": 384,
+    "rimOffsetUp": 0.2,
+    "ballSigmaScale": 6,
+    "maxCropSize": 768,
+    "ballInsideMarginPx": 24,
+    "mergeIou": 0.5,
+    "borderPx": 4,
+    "fullFrameHzIdle": 5,
+    "fullFrameHzShot": 5,
+    "tiers": {
+      "_note": "Cihaz kademesi: coreml = iPhone (Neural Engine), xnnpack = Android CPU. Ölçümler PROGRESS M1.",
+      "coreml": {
+        "fullModelInput": 384,
+        "modelInput": 384,
+        "cropSize": 384,
+        "fullFrameHzIdle": 5,
+        "fullFrameHzShot": 5
+      },
+      "xnnpack": {
+        "fullModelInput": 256,
+        "modelInput": 160,
+        "cropSize": 256,
+        "fullFrameHzIdle": 5,
+        "fullFrameHzShot": 2.5
+      }
+    }
+  },
+  "detector": {
+    "classes": {
+      "ball": "ball",
+      "rim": "rim",
+      "player": "player"
+    },
+    "minScore": {
+      "ball": 0.3,
+      "rim": 0.5,
+      "player": 0.5
+    }
+  }
+}

@@ -1,4 +1,4 @@
-import type { Box } from './shot-detector';
+export type Box = { x1: number; y1: number; x2: number; y2: number };
 
 /** Normalize (0–1) kare kutusunu, `cover` ile gösterilen önizlemede ekran pikseline çevirir. */
 export function frameToScreen(b: Box, frameAspect: number, viewW: number, viewH: number): Box {
