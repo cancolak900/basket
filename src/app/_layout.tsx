@@ -55,11 +55,12 @@ function RootStack() {
           <Stack.Screen name="notifications-permission" options={{ presentation: 'modal' }} />
           <Stack.Screen name="dev/states" options={{ presentation: 'card' }} />
           <Stack.Screen name="dev/components" />
-          <Stack.Screen name="dev/vision" options={{ gestureEnabled: false }} />
         </Stack.Protected>
         <Stack.Protected guard={!signedIn}>
           <Stack.Screen name="(auth)" />
         </Stack.Protected>
+        {/* Görüntü işleme testi hesap verisi kullanmaz; test derlemesinde girişsiz açılır (ekran bayrak kapalıysa yönlendirir). */}
+        <Stack.Screen name="dev/vision" options={{ gestureEnabled: false }} />
         {/* Link dönüşleri her oturum durumunda açılabilir. */}
         <Stack.Screen name="auth/callback" />
         <Stack.Screen name="auth/new-password" />

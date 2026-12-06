@@ -7,7 +7,7 @@ import { createSynchronizable, scheduleOnRN } from 'react-native-worklets';
 import { cropYuvToRgb, type CropRect } from './crop';
 import { BasketEngine, mergeDetections, planCrops, roiForTier, type Calibration, type Detection, type EngineConfig, type ShotEvent } from './engine';
 import engineJson from './engine/engine.json';
-import { MODEL_VERSION, TIER, useBundledDetectors } from './models';
+import { MODEL_VERSION, PLACEHOLDER, TIER, useBundledDetectors } from './models';
 
 // Basket görüntü hattı (hoopsight motoru):
 //   kamera karesi ─┬─ tam kare (GPU küçültme 640x360 -> model 384/256), şutta seyrek
@@ -33,9 +33,9 @@ const vuOrder = createSynchronizable(false);
 
 export function useBasketVision(opts: { onShot?: (e: ShotEvent) => void; active?: boolean } = {}) {
   const models = useBundledDetectors();
-  const fullDet = useObjectDetector(models.full ?? ({} as never), { preventLoad: !models.full });
+  const fullDet = useObjectDetector(models.full ?? PLACEHOLDER, { preventLoad: !models.full });
   const sameModel = models.full?.modelPath === models.crop?.modelPath;
-  const cropDet = useObjectDetector(models.crop ?? ({} as never), { preventLoad: !models.crop || sameModel });
+  const cropDet = useObjectDetector(models.crop ?? PLACEHOLDER, { preventLoad: !models.crop || sameModel });
   const cropReady = sameModel ? fullDet : cropDet;
   const { resizer } = useResizer({ ...FULL_IN, channelOrder: 'rgb', dataType: 'uint8', scaleMode: 'stretch', pixelLayout: 'interleaved' });
 
@@ -89,7 +89,7 @@ export function useBasketVision(opts: { onShot?: (e: ShotEvent) => void; active?
   );
 
   // JS tarafı: birleştir, kalibre et, motoru besle
-  const onFrame = useCallback(
+  const handleFrame = useCallback(
     (f: FrameDets & { cropDets: Detection[]; fullDets: Detection[]; cropUsed: CropRect | null }) => {
       if (!t0.current) t0.current = f.t;
       const t = f.t - t0.current;
@@ -192,7 +192,7 @@ export function useBasketVision(opts: { onShot?: (e: ShotEvent) => void; active?
           }
           ms.full = Date.now() - s1;
         }
-        scheduleOnRN(onFrame, { t: now, w: W, h: H, dets: [], fullDets, cropDets, cropUsed: c, ms });
+        scheduleOnRN(handleFrame, { t: now, w: W, h: H, dets: [], fullDets, cropDets, cropUsed: c, ms });
       } catch {
         // tek kare hatası hattı durdurmasın
       } finally {

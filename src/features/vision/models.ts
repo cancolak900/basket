@@ -25,6 +25,8 @@ const OPTS = {
 } as const;
 
 export type DetectorConfig = ObjectDetectorModel<'xyxy', Label>;
+/** Yol çözülene kadar kancaya verilen yer tutucu (yüklenmez; kütüphane etiketleri baştan okur). */
+export const PLACEHOLDER = { modelPath: '', modelOpts: OPTS } as unknown as DetectorConfig;
 export const MODEL_VERSION = `${BUNDLED.full.name}${BUNDLED.crop.name !== BUNDLED.full.name ? `+${BUNDLED.crop.name}` : ''}@${TIER}`;
 
 async function localPath(asset: number): Promise<string> {
