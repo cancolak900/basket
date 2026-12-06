@@ -7,7 +7,6 @@ import { Icon, type IconName } from '@/components/icon/icon';
 import { Screen } from '@/components/layout/screen';
 import { NavBar } from '@/components/navigation/nav-bar';
 import { Button } from '@/components/ui/button';
-import { HeroIcon } from '@/components/ui/hero-icon';
 import { IconTile } from '@/components/ui/icon-tile';
 import { SectionHeader } from '@/components/ui/section-header';
 import { Text } from '@/components/ui/text';
@@ -32,7 +31,6 @@ export default function FormIntro() {
       header={<NavBar title={t('form.title')} />}
       footer={<Button label={t('form.start')} leadingIcon="camera" onPress={() => router.push({ pathname: '/form/capture', params: { mode } })} />}>
       <View style={styles.intro}>
-        <HeroIcon icon="camera" />
         <Text variant="title/l" accessibilityRole="header">
           {t('form.introTitle')}
         </Text>

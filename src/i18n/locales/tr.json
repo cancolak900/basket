@@ -874,7 +874,7 @@
     "videoCount": "{{count}} video",
     "noVideosTitle": "Henüz video yok",
     "noVideosBody": "Videolar yakında eklenecek.",
-    "formCard": "Şut formunu analiz et"
+    "formCard": "Şut formunu\nanaliz et"
   },
   "form": {
     "title": "Form analizi",

@@ -12,6 +12,8 @@ export type IdmanVideo = {
   description: string;
   /** YouTube bağlantısı. */
   uri?: string;
+  /** Kapak görseli; yoksa kartta grup ikonu filigran olarak çıkar. */
+  thumbnail?: string;
   durationSec?: number;
 };
 

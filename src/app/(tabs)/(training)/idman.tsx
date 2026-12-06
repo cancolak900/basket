@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
-import { IdmanRow, VideoRow } from '@/components/cards/idman-rows';
+import { FormAnalysisRow, IdmanRow, VideoRow } from '@/components/cards/idman-rows';
 import { TopBar } from '@/components/navigation/top-bar';
 import { SectionHeader } from '@/components/ui/section-header';
 import { SegmentControl } from '@/components/ui/segment-control';
@@ -53,7 +53,7 @@ function ShootTab() {
     <>
       <View style={styles.section}>
         <SectionHeader title={t('idman.formTitle')} />
-        <IdmanRow title={t('idman.formCard')} meta={t('idman.formDesc')} icon="camera" tone="brand" onPress={() => router.push('/form')} />
+        <FormAnalysisRow title={t('idman.formCard')} meta={t('idman.formDesc')} onPress={() => router.push('/form')} />
       </View>
       <View style={styles.section}>
         <SectionHeader title={t('idman.gamesTitle')} />
@@ -80,13 +80,19 @@ function Videos({ group }: { group: VideoGroup }) {
     <View style={styles.section}>
       <SectionHeader title={group.title} />
       <View style={styles.list}>
-        {group.videos.length ? null : <VideoRow title={t('idman.noVideosTitle')} meta={t('idman.noVideosBody')} soon />}
+        {group.videos.length ? null : (
+          <VideoRow title={t('idman.noVideosTitle')} meta={t('idman.noVideosBody')} icon={group.icon} soon />
+        )}
         {group.videos.map((v) => (
           <VideoRow
             key={v.id}
             title={v.title}
-            meta={v.uri ? v.description : `${v.description} · ${t('idman.videoSoon')}`}
+            meta={v.description}
+            icon={group.icon}
+            thumbnail={v.thumbnail}
+            durationSec={v.durationSec}
             soon={!v.uri}
+            soonLabel={t('idman.videoSoon')}
           />
         ))}
       </View>
@@ -99,5 +105,5 @@ const styles = StyleSheet.create({
   segment: { paddingHorizontal: 16, paddingTop: 16 },
   content: { padding: 16, gap: 24, paddingBottom: 32 },
   section: { gap: 8 },
-  list: { gap: 8 },
+  list: { gap: 12 },
 });
