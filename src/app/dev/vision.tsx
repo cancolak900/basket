@@ -1,5 +1,5 @@
 import { Redirect, router } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { setTelemetryEnabled } from 'react-native-executorch';
 import { Camera, useCameraDevice, useCameraPermission } from 'react-native-vision-camera';
@@ -7,7 +7,7 @@ import { Camera, useCameraDevice, useCameraPermission } from 'react-native-visio
 import { Text } from '@/components/ui/text';
 import { useLandscape } from '@/features/play/use-orientation';
 import { useDeviceTilt } from '@/features/vision/device-tilt';
-import { sampleArc, type CourtCalibration } from '@/features/vision/engine';
+import { sampleArc, type CourtCalibration, type PositionCode } from '@/features/vision/engine';
 import { visionTestEnabled } from '@/features/vision/flags';
 import { frameToScreen, screenToFrame } from '@/features/vision/geometry';
 import { useBasketVision } from '@/features/vision/use-basket-vision';
@@ -21,6 +21,9 @@ import { useCourtCalibration } from '@/features/vision/use-court-calibration';
 // Kütüphanenin anonim indirme sayacını kapat: cihazdan izinsiz istek gitmesin (docs/08).
 setTelemetryEnabled(false);
 
+const POSITION_TR: Record<PositionCode, string> = {
+  POTA_ALTI: 'pota altı', SERBEST: 'serbest atış', SAG_KOSE: 'sağ köşe', SAG_FORVET: 'sağ forvet', TEPE: 'tepe', SOL_FORVET: 'sol forvet', SOL_KOSE: 'sol köşe',
+};
 const COLORS: Record<string, string> = { ball: '#FF5A1F', rim: '#3BE37A', player: '#3DD9FF', net: '#C9A2FF', backboard: '#BBBBBB' };
 
 export default function DevVision() {
@@ -31,7 +34,8 @@ export default function DevVision() {
   const tilt = useDeviceTilt();
   const setCourtRef = useRef<(c: CourtCalibration | null) => void>(() => {});
   const cc = useCourtCalibration({ tilt, focal35: device?.focalLength, onCalibrated: (c) => setCourtRef.current(c) });
-  const v = useBasketVision({ onFrame: cc.feed });
+  const camera = useMemo(() => ({ tilt, focal35: device?.focalLength }), [tilt, device?.focalLength]);
+  const v = useBasketVision({ onFrame: cc.feed, camera });
   useEffect(() => {
     setCourtRef.current = v.setCourt;
   }, [v.setCourt]);
@@ -95,8 +99,10 @@ export default function DevVision() {
             : v.calib?.court
               ? `Saha: kamera ${ccs.court.pose.heightM.toFixed(2)} m, eğim ${deg(ccs.court.pose.pitchRad)}°${ccs.suspicious ? ` · şüpheli (çember oranı ${ccs.court.rimRangeRatio.toFixed(2)})` : ''}`
               : 'Saha kalibrasyonu düştü (kamera değişti): yeniden yap'
-          : v.threeArc
-            ? 'Üçlük çizgisi bulundu: 2/3 çizgiye göre'
+          : v.calib?.court?.source === 'arc'
+            ? `Üçlük çizgisinden saha: kamera ${v.calib.court.pose.heightM.toFixed(2)} m, yay ${v.calib.court.arcRadiusM?.toFixed(2)} m · 2/3 ve konum`
+            : v.threeArc
+            ? 'Üçlük çizgisi bulundu: 2/3 çizgiye göre (konum için telefon eğimi gerekli)'
             : 'Çizgi bulunamadı: 2/3 için saha kalibrasyonu';
 
   return (
@@ -161,6 +167,7 @@ export default function DevVision() {
             {last.points !== undefined
               ? ` · ${last.points === null ? '2/3 belirsiz' : `${last.points} sayılık`} (${last.pointsMethod === 'line' ? 'çizgi' : `${last.distanceM?.toFixed(1)} m`})`
               : ''}
+            {last.position ? ` · ${last.position.code ? POSITION_TR[last.position.code] : 'konum belirsiz'} (${Math.round(last.position.angleDeg)}°, ${last.position.distanceM.toFixed(1)} m)` : ''}
             {last.ambiguity?.length ? ` · ${last.ambiguity.join(', ')}` : ''}
           </Text>
         ) : null}

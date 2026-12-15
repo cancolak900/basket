@@ -1,11 +1,12 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ dd936d8. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ d956d4a. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Karar motoru. M0 iskeleti: uçtan uca akış çalışır; P3 (Kalman/parabol), P6 (atış türü) ve
 // P7 (zamansal sınıflandırıcı) M2/M5'te bu iskeletin içine yerleşir.
 
 import type { EngineConfig } from './config';
 import { applyHomography } from './geometry';
 import { decidePointsByLine } from './lines';
+import { decidePosition } from './positions';
 import { decidePointsByDistance } from './threepoint';
 import type { Ambiguity, Calibration, Detection, FrameInput, ShotEvent, ShotType, Vec2 } from './types';
 import { classifyZone } from './zones';
@@ -266,6 +267,14 @@ export class BasketEngine {
     return null;
   }
 
+  /** §4.2: şut konumu, saha kalibrasyonundan (pota altı ya da yay). */
+  private position(): Pick<ShotEvent, 'position'> {
+    const court = this.calib?.court;
+    if (!court || !this.cfg.positions || !this.shotFeetPx.length) return {};
+    const d = decidePosition(this.shotFeetPx.map((p) => applyHomography(court.H, p)), this.cfg.positions);
+    return d ? { position: { code: d.position, angleDeg: d.angleDeg, distanceM: d.distanceM, source: court.source ?? 'under_rim' } } : {};
+  }
+
   private resolve(t: number, crossedInside: boolean, conf: number, amb: Ambiguity[]): ShotEvent {
     const shotType: ShotType = this.opts.mode === 'free_throw' ? 'free_throw' : 'jump_shot';
     const pd = shotType === 'free_throw' || !this.cfg.threePoint ? null : this.decidePoints(this.cfg.threePoint);
@@ -299,6 +308,7 @@ export class BasketEngine {
       ...(ambiguity.length ? { ambiguity } : {}),
       feet: this.shotFeet,
       ...(this.shotFeetPx.length ? { shooter: { t: this.shotFeetT, feetPx: this.shotFeetPx } } : {}),
+      ...this.position(),
       track: { pts, parabola: fitParabola(pts) },
     };
     this.stats.shots++;

@@ -1,4 +1,4 @@
-// OTOMATİK KOPYA: hoopsight/engine/src/calibration.ts @ dd936d8. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/calibration.ts @ d956d4a. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // P4 saha kalibrasyonu (brief §4.0): çizgisiz, pota altı adımıyla.
 //
 // Bilinenler: çember zeminden RIM_HEIGHT_M yukarıda, çapı RIM_DIAMETER_M; kameranın odak uzaklığı (px);
@@ -11,6 +11,7 @@
 // +x = potaya bakan oyuncunun sağı. Sahanın gerçek yönü (dip çizgi) panyadan gelir; o gelene kadar +y kamera yönüdür.
 // Bu yalnız açıları etkiler; 2/3 kararı (potaya mesafe) yönden bağımsızdır.
 
+import type { Conic } from './lines';
 import type { Vec2 } from './types';
 
 export const RIM_HEIGHT_M = 3.05;
@@ -45,6 +46,10 @@ export type CourtCalibration = {
   residualM: number;
   /** Çember genişliğinden ölçülen ile pozdan beklenen çember derinliğinin oranı (1 = tutarlı). */
   rimRangeRatio: number;
+  /** Kaynak: pota altı adımı ya da üçlük yayı (calibrateFromArc). */
+  source?: 'under_rim' | 'arc';
+  /** Yay kaynağında: yayın zemindeki yarıçapı (metre; FIBA 6,75, NBA 7,24, sokakta daha kısa olabilir). */
+  arcRadiusM?: number;
 };
 
 type V3 = [number, number, number];
@@ -187,4 +192,103 @@ export function project(P: [number, number, number], pose: CameraPose): Vec2 | n
   const xc = d[0] * x[0] + d[1] * x[1] + d[2] * x[2];
   const yc = d[0] * y[0] + d[1] * y[1] + d[2] * y[2];
   return { x: pose.cx + (pose.f * xc) / zc, y: pose.cy + (pose.f * yc) / zc };
+}
+
+// ---------- üçlük yayından kalibrasyon (pota altı adımı olmadan) ----------
+//
+// Yay zemindeki bir çemberin görüntüsüdür; çemberin merkezi çemberin (potanın) tam altındadır.
+// Doğru eğimde görüntü -> zemin dönüşümü yayı yeniden çembere çevirir: eğim verilmemişse (ivmeölçer yoksa)
+// çembere en çok benzeten eğim aranır. Çemberin merkezi pota altı noktasını (origin) verir; ölçek ve kamera
+// yüksekliği pota altı adımındaki gibi çemberden (3,05 m) gelir. residualM: çember yayın merkezinin üstünde mi.
+
+function inv3(m: number[]): number[] | null {
+  const [a, b, c, d, e, f, g, h, i] = m as [number, number, number, number, number, number, number, number, number];
+  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+  const det = a * A + b * B + c * C;
+  if (Math.abs(det) < 1e-18) return null;
+  return [A / det, -(b * i - c * h) / det, (b * f - c * e) / det, B / det, (a * i - c * g) / det, -(a * f - c * d) / det,
+    C / det, -(a * h - b * g) / det, (a * e - b * d) / det];
+}
+
+/** Konik (görüntü) -> zemindeki konik, eğim verilince; h = 1 (ölçek sonra). */
+function groundConic(q: Conic, pose: CameraPose): number[] | null {
+  const Hi = inv3(imageToGroundH(pose)); // zemin -> görüntü
+  if (!Hi) return null;
+  const C = [q[0], q[1] / 2, q[3] / 2, q[1] / 2, q[2], q[4] / 2, q[3] / 2, q[4] / 2, q[5]];
+  const T = [Hi[0]!, Hi[3]!, Hi[6]!, Hi[1]!, Hi[4]!, Hi[7]!, Hi[2]!, Hi[5]!, Hi[8]!];
+  return mul3(mul3(T, C), Hi);
+}
+
+/** Zemindeki koniğin çembere uzaklığı (0 = tam çember) ve çemberin merkezi, yarıçapı. */
+function circleOf(M: number[]): { err: number; c: Vec2; r: number } | null {
+  const A = M[0]!, B = 2 * M[1]!, C = M[4]!, D = 2 * M[2]!, E = 2 * M[5]!, F = M[8]!;
+  const err = Math.hypot(A - C, B) / (Math.abs(A) + Math.abs(C));
+  const det = 4 * A * C - B * B;
+  if (Math.abs(det) < 1e-18 || A * C <= 0) return null;
+  const x = (B * E - 2 * C * D) / det, y = (B * D - 2 * A * E) / det;
+  const g = A * x * x + B * x * y + C * y * y + D * x + E * y + F;
+  const r2 = -g / ((A + C) / 2);
+  return r2 > 0 ? { err, c: { x, y }, r: Math.sqrt(r2) } : null;
+}
+
+export type ArcCalibInput = Omit<CalibInput, 'origin'> & { conic: Conic; /** Çembersellik üst sınırı (varsayılan 0,08). */ maxCircularity?: number };
+
+/**
+ * Üçlük yayından saha kalibrasyonu. Eğim verilmişse (ivmeölçer) o kullanılır, yoksa −15°…+60° arasında yayı
+ * zeminde çembere en çok benzeten eğim aranır. Yay çembere oturmuyorsa (circularity > 0,08) null.
+ */
+export function calibrateFromArc(inp: ArcCalibInput): (CourtCalibration & { circularity: number }) | null {
+  const base = (pitch: number): CameraPose => ({ pitchRad: pitch, rollRad: inp.rollRad ?? 0, heightM: 1, ...inp.intrinsics });
+  const at = (pitch: number) => { const M = groundConic(inp.conic, base(pitch)); return M ? circleOf(M) : null; };
+  const cost = (pitch: number) => {
+    const c = at(pitch);
+    return c && c.c.y > 0 ? c.err : Infinity; // çemberin merkezi kameranın önünde
+  };
+  let pitch = inp.pitchRad;
+  if (pitch === undefined) {
+    const step = Math.PI / 360;
+    let best = -Math.PI / 12, bestC = Infinity;
+    for (let p = -Math.PI / 12; p <= Math.PI / 3; p += step) { const c = cost(p); if (c < bestC) { bestC = c; best = p; } }
+    let lo = best - step, hi = best + step;
+    const g = (Math.sqrt(5) - 1) / 2;
+    for (let i = 0; i < 40; i++) {
+      const a = hi - g * (hi - lo), b = lo + g * (hi - lo);
+      if (cost(a) < cost(b)) hi = b; else lo = a;
+    }
+    pitch = (lo + hi) / 2;
+  }
+  const circ = at(pitch);
+  if (!circ || circ.c.y <= 0 || circ.err > (inp.maxCircularity ?? 0.08)) return null;
+  const origin = project([circ.c.x, circ.c.y, 0], base(pitch));
+  if (!origin) return null;
+  const cal = calibrate({
+    intrinsics: inp.intrinsics, rimCenter: inp.rimCenter, rimWidthPx: inp.rimWidthPx, origin, pitchRad: pitch,
+    ...(inp.rollRad !== undefined ? { rollRad: inp.rollRad } : {}),
+  });
+  if (!cal) return null;
+  return { ...cal, source: 'arc', arcRadiusM: circ.r * cal.pose.heightM, circularity: circ.err };
+}
+
+/**
+ * Odak uzaklığı ve eğim bilinmiyorsa (canlı test sitesi, ivmeölçersiz video): 35 mm eşdeğeri 13–80 mm ve
+ * yatırma ±6° taranır; yayı en iyi çembere çeviren ve çemberi yay merkezinin üstüne oturtan çözüm seçilir.
+ * Kötü koşullu bir aramadır (odak, eğim ve yükseklik birbirinin yerine geçebilir): yalnız tahmin, telefonda
+ * ivmeölçer ve kamera odağıyla calibrateFromArc kullanılır. Makul değilse (h 0,6–4 m, yay 5,5–7,6 m) null.
+ */
+export function searchArcCalibration(inp: { conic: Conic; rimCenter: Vec2; rimWidthPx: number; width: number; height: number }):
+  (CourtCalibration & { circularity: number; focal35: number }) | null {
+  let best: (CourtCalibration & { circularity: number; focal35: number }) | null = null, bestJ = Infinity;
+  for (let f35 = 13; f35 <= 80; f35 += 1) {
+    const f = ((Math.max(inp.width, inp.height) * 5) / 4) * f35 / 43.27;
+    for (let rd = -6; rd <= 6; rd += 0.5) {
+      const c = calibrateFromArc({
+        conic: inp.conic, rimCenter: inp.rimCenter, rimWidthPx: inp.rimWidthPx, maxCircularity: 0.05,
+        intrinsics: { f, cx: inp.width / 2, cy: inp.height / 2 }, rollRad: (rd * Math.PI) / 180,
+      });
+      if (!c || c.pose.heightM < 0.6 || c.pose.heightM > 4 || c.arcRadiusM! < 5.5 || c.arcRadiusM! > 7.6) continue;
+      const J = c.circularity + c.residualM / c.arcRadiusM!;
+      if (J < bestJ) { bestJ = J; best = { ...c, focal35: f35 }; }
+    }
+  }
+  return best && best.residualM < 0.4 ? best : null;
 }

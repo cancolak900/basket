@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/roi.ts @ dd936d8. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/roi.ts @ d956d4a. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // P1/P2: kırpıntı (ROI) planlama. Uzak top tam karede ~6 px'e düşer (1080p -> 384);
 // çember ve tahmini top yeri çevresinden native çözünürlükte kare kırpıntı alınır (top ~33 px kalır).
 // Uygulama: planCrops() -> her kırpıntıyı modele ver -> cropToFrame() -> mergeDetections().

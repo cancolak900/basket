@@ -1,4 +1,4 @@
-// OTOMATİK KOPYA: hoopsight/engine/src/config.ts @ dd936d8. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/config.ts @ d956d4a. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // config/engine.json şeması. Motor dosya okumaz; yapılandırmayı çağıran verir (worklet uyumu).
 
 export type ZoneAngle = { name: string; from: number; to: number };
@@ -28,6 +28,8 @@ export type EngineConfig = {
   session: { ambiguousWarnRate: number };
   /** Brief §4.1 (2026-12-08): çizgi yoksa potaya radiusM mesafe; bant = max(minBandM, bandSigmaK × σ). */
   threePoint?: import('./threepoint').ThreePointConfig;
+  /** Brief §4.2 şut konumları. */
+  positions?: import('./positions').PositionsConfig;
   roi: RoiSettings & { tiers?: Record<string, Partial<RoiTier>> };
   detector: { classes: { ball: string; rim: string; player: string }; minScore: { ball: number; rim: number; player: number } };
 };

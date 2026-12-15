@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/lines.ts @ dd936d8. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/lines.ts @ d956d4a. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // P8 (brief §4.1): üçlük çizgisi görünüyorsa 2/3 kararı çizgiye göre, kalibrasyonsuz (karar 2026-12-15).
 //
 // Kamera sabit olduğu için yay bir kez aranır: oyuncuların silindiği medyan karede çizgi pikselleri
@@ -28,6 +28,8 @@ export type ThreeArc = {
   fitPx: number;
   /** Yaya oturan piksel sayısı. */
   support: number;
+  /** Çizgiler koyu mu (açık zeminde siyah çizgi). Saha yönü aranırken aynı maske kullanılır. */
+  dark?: boolean;
 };
 
 export type ArcDetectOptions = {
@@ -347,10 +349,10 @@ export function detectThreeArc(rgb: Uint8Array, w: number, h: number, rim: Box, 
   let best: (ThreeArc & { score: number }) | null = null;
   for (const dark of o.polarity === 'both' ? [false, true] : [o.polarity === 'dark']) {
     const a = detectInMask(lineMask(rgb, w, h, rim.y2, o, dark), w, h, rim, o);
-    if (a && (!best || a.score > best.score)) best = a;
+    if (a && (!best || a.score > best.score)) best = { ...a, dark };
   }
   if (!best) return null;
-  return { conic: best.conic, center: best.center, coverage: best.coverage, spanPx: best.spanPx, fitPx: best.fitPx, support: best.support };
+  return { conic: best.conic, center: best.center, coverage: best.coverage, spanPx: best.spanPx, fitPx: best.fitPx, support: best.support, dark: !!best.dark };
 }
 
 function detectInMask(mask: Uint8Array, w: number, h: number, rim: Box, o: Required<ArcDetectOptions>): (ThreeArc & { score: number }) | null {

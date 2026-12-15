@@ -6,9 +6,11 @@ import { createSynchronizable, scheduleOnRN } from 'react-native-worklets';
 
 import { cropYuvToRgb, type CropRect } from './crop';
 import {
-  BasketEngine, detectThreeArc, mergeDetections, planCrops, roiForTier, scaleConic,
+  BasketEngine, calibrateFromArc, detectThreeArc, fitCourtAxis, lineMask, mergeDetections, planCrops, roiForTier, scaleConic,
   type Calibration, type CourtCalibration, type Detection, type EngineConfig, type ShotEvent, type ThreeArc,
 } from './engine';
+import type { Tilt } from './device-tilt';
+import { intrinsicsFrom35mm } from './use-court-calibration';
 import engineJson from './engine/engine.json';
 import { MODEL_VERSION, PLACEHOLDER, TIER, useBundledDetectors } from './models';
 
@@ -28,6 +30,31 @@ const BALL_HOLD_MS = 500;
 /** Tahmin bir sonraki kareye yapılır (≈ 30 Hz). */
 const BALL_LEAD_MS = 33;
 const MAX_CROP = 512;
+
+/**
+ * Konum (brief §4.2): yay bulununca telefon eğimi (ivmeölçer) ve odak uzaklığıyla saha kalibrasyonu; pota altı
+ * adımı gerekmez. Saha yönü düz çizgilerden (fitCourtAxis); yön belirsizse kamera saha ekseninde varsayılır.
+ * med ve yay küçük karede (FULL_IN); dönen kalibrasyon tam kare pikseline (k = tam / küçük) ölçeklenir.
+ */
+function courtFromArc(med: Uint8Array, arc: ThreeArc, rim: Calibration['rim'], tilt: Tilt, focal35: number | undefined, k: number): CourtCalibration | null {
+  const { width: W, height: H } = FULL_IN;
+  const rw = rim.x2 - rim.x1;
+  const cal = calibrateFromArc({
+    conic: arc.conic, intrinsics: intrinsicsFrom35mm(focal35, W, H),
+    rimCenter: { x: (rim.x1 + rim.x2) / 2, y: rim.y1 + 0.15 * rw }, rimWidthPx: rw,
+    pitchRad: tilt.pitchRad, rollRad: tilt.rollRad,
+  });
+  if (!cal) return null;
+  const mask = lineMask(med, W, H, rim.y2, {}, !!arc.dark);
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (let i = 0; i < mask.length; i++) if (mask[i]) { xs.push(i % W); ys.push(Math.floor(i / W)); }
+  const fit = fitCourtAxis(cal, xs, ys);
+  const sm = fit && fit.score > 1.6 * fit.medianScore ? fit.cal : cal;
+  const Hm = sm.H.slice();
+  for (const i of [0, 1, 3, 4, 6, 7]) Hm[i] = Hm[i]! / k;
+  return { ...sm, H: Hm, pose: { ...sm.pose, f: sm.pose.f * k, cx: sm.pose.cx * k, cy: sm.pose.cy * k } };
+}
 
 export type FrameDets = { t: number; w: number; h: number; dets: Detection[]; ms: { full: number; crop: number; copy: number; ball: number } };
 export type VisionStatus = 'loading' | 'searching' | 'tracking' | 'manual' | 'error';
@@ -51,6 +78,8 @@ export function useBasketVision(
     /** Her işlenen karede (birleştirilmiş tespitler + motorun izlediği çember); ör. saha kalibrasyonu. */
     onFrame?: (f: { t: number; w: number; h: number; dets: Detection[] }, rim: Calibration['rim'] | undefined) => void;
     active?: boolean;
+    /** Telefon eğimi ve odak uzaklığı: yay bulununca konum için saha kalibrasyonu (pota altı adımı olmadan). */
+    camera?: { tilt: Tilt | null; focal35?: number };
   } = {},
 ) {
   const models = useBundledDetectors();
@@ -69,6 +98,10 @@ export function useBasketVision(
   useEffect(() => {
     calibRef.current = calib;
   }, [calib]);
+  const cameraRef = useRef(opts.camera);
+  useEffect(() => {
+    cameraRef.current = opts.camera;
+  }, [opts.camera]);
   const arcBuf = useRef<{ frames: Uint8Array[]; seen: number; rim: Calibration['rim'] | null; w: number; h: number }>({ frames: [], seen: 0, rim: null, w: 0, h: 0 });
   const [manual, setManual] = useState(false);
   const [events, setEvents] = useState<ShotEvent[]>([]);
@@ -152,8 +185,13 @@ export function useBasketVision(
     setThreeArc(full);
     const e = engine.current;
     const c = calibRef.current;
+    const cam = cameraRef.current;
+    // Pota altı kalibrasyonu varsa o öncelikli; yoksa yaydan (eğim gerekli)
+    const court = cam?.tilt && !(c?.court && c.court.source !== 'arc')
+      ? courtFromArc(med, arc, { x1: a.rim.x1 * s, y1: a.rim.y1 * sy, x2: a.rim.x2 * s, y2: a.rim.y2 * sy }, cam.tilt, cam.focal35, k)
+      : null;
     if (e && c) {
-      const next = { ...c, threeArc: full };
+      const next = { ...c, threeArc: full, ...(court ? { court, H: court.H } : {}) };
       e.setCalibration({ ...next, rim: e.debugState().rim ?? next.rim });
       setCalib(next);
     }

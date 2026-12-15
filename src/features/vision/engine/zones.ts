@@ -1,4 +1,4 @@
-// OTOMATİK KOPYA: hoopsight/engine/src/zones.ts @ dd936d8. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/zones.ts @ d956d4a. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // P8: bölge ve çizgi kararı (brief §4, §5). Kural kalibre saha geometrisinden gelir, model değil.
 
 import type { EngineConfig } from './config';
