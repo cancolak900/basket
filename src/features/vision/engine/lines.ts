@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/lines.ts @ b951341. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/lines.ts @ 86fc466. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // P8 (brief §4.1): üçlük çizgisi görünüyorsa 2/3 kararı çizgiye göre, kalibrasyonsuz (karar 2026-12-15).
 //
 // Kamera sabit olduğu için yay bir kez aranır: oyuncuların silindiği medyan karede beyaz çizgi pikselleri
@@ -152,6 +152,20 @@ export function conicCenter(q: Conic): Vec2 | null {
   return { x: (q[1] * q[4] - 2 * q[2] * q[3]) / det, y: (q[1] * q[3] - 2 * q[0] * q[4]) / det };
 }
 
+/** Elipsin yarı eksenleri (piksel); elips değilse null. */
+export function ellipseAxes(q: Conic): { major: number; minor: number } | null {
+  const c = conicCenter(q);
+  if (!c) return null;
+  const F = conicValue(q, c);
+  const tr = q[0] + q[2], det = q[0] * q[2] - (q[1] * q[1]) / 4;
+  if (det <= 0) return null;
+  const d = Math.sqrt(Math.max(0, (tr * tr) / 4 - det));
+  const l1 = tr / 2 + d, l2 = tr / 2 - d;
+  if (-F / l1 <= 0 || -F / l2 <= 0) return null;
+  const a1 = Math.sqrt(-F / l1), a2 = Math.sqrt(-F / l2);
+  return { major: Math.max(a1, a2), minor: Math.min(a1, a2) };
+}
+
 /** Koniği ölçekler: (x, y) koordinatları s ile çarpılmış görüntüye taşır (ör. 640 -> 1920: s = 3). */
 export function scaleConic(q: Conic, s: number): Conic {
   return [q[0] / (s * s), q[1] / (s * s), q[2] / (s * s), q[3] / s, q[4] / s, q[5]];
@@ -224,27 +238,90 @@ function thickness(xs: number[], ys: number[]): number {
   return Math.sqrt(Math.max(0, tr / 2 - Math.sqrt(Math.max(0, (tr * tr) / 4 - det))));
 }
 
-/** RANSAC: 6'lı rastgele örneklerden elips, en çok pikseli (≤ 1,5 px) tutan; tutulanların genişliği ≥ minSpan. */
-function ransacEllipse(xs: number[], ys: number[], minSpan: number, iters = 400): Conic | null {
+/**
+ * Elipsin desteği: merkez etrafında 36 açı diliminde (10°) tutulan pikseller; puan = en büyük kesintisiz kavisteki
+ * piksel sayısı (≤ 2 boş dilim boşluk, ≤ 22 dilim = 220°). Üçlük yayı potanın bir yanında tek kavistir; dip çizgiyle
+ * yayı ya da iki ayrı çizgiyi birleştiren elipsler böylece düşük puan alır.
+ */
+function arcScore(q: Conic, xs: number[], ys: number[], step: number, tol: number): { score: number; lo: number; hi: number; bins: boolean[] } {
+  const c = conicCenter(q);
+  const none = { score: 0, lo: 0, hi: 0, bins: new Array<boolean>(36).fill(false) };
+  if (!c) return none;
+  const cnt = new Array<number>(36).fill(0), lo = new Array<number>(36).fill(Infinity), hi = new Array<number>(36).fill(-Infinity);
+  for (let i = 0; i < xs.length; i += step) {
+    const p = { x: xs[i]!, y: ys[i]! };
+    if (conicDistance(q, p) > tol) continue;
+    const b = Math.floor(((Math.atan2(p.y - c.y, p.x - c.x) + Math.PI) / (2 * Math.PI)) * 36) % 36;
+    cnt[b]!++;
+    if (p.x < lo[b]!) lo[b] = p.x;
+    if (p.x > hi[b]!) hi[b] = p.x;
+  }
+  let best = none;
+  for (let s0 = 0; s0 < 36; s0++) {
+    if (!cnt[s0] || cnt[(s0 + 35) % 36]) continue; // kavis başı: önceki dilim boş
+    let sum = 0, gap = 0, l = Infinity, h = -Infinity;
+    const bins = new Array<boolean>(36).fill(false);
+    for (let k = 0; k < 22; k++) {
+      const b = (s0 + k) % 36;
+      if (cnt[b]! >= 3) { sum += cnt[b]!; gap = 0; bins[b] = true; l = Math.min(l, lo[b]!); h = Math.max(h, hi[b]!); } else if (++gap > 2) break;
+    }
+    if (sum > best.score) best = { score: sum, lo: l, hi: h, bins };
+  }
+  return best; // her dilim doluysa (tam elips) kavis başı yok -> puan 0
+}
+
+/** RANSAC: 6'lı rastgele örneklerden elips; puan = tek kesintisiz kavisteki piksel sayısı, kavis genişliği ≥ minSpan. */
+function ransacEllipse(xs: number[], ys: number[], minSpan: number, maxDim: number, iters = 400): Conic[] {
   const n = xs.length;
   let seed = 12345;
   const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
-  // Hız için değerlendirme alt örneklemi
-  const step = Math.max(1, Math.floor(n / 1500));
-  let best: Conic | null = null, bestN = 0;
+  const step = Math.max(1, Math.floor(n / 1500)); // hız için değerlendirme alt örneklemi
+  const top: Array<{ q: Conic; score: number; c: Vec2 }> = [];
   for (let it = 0; it < iters; it++) {
     const sx: number[] = [], sy: number[] = [];
     for (let k = 0; k < 6; k++) { const i = rnd(); sx.push(xs[i]!); sy.push(ys[i]!); }
     if (Math.max(...sx) - Math.min(...sx) < minSpan / 3) continue;
     const q = fitEllipse(sx, sy);
     if (!q) continue;
-    let cnt = 0, lo = Infinity, hi = -Infinity;
-    for (let i = 0; i < n; i += step) {
-      if (conicDistance(q, { x: xs[i]!, y: ys[i]! }) <= 1.5) { cnt++; if (xs[i]! < lo) lo = xs[i]!; if (xs[i]! > hi) hi = xs[i]!; }
-    }
-    if (cnt > bestN && hi - lo >= minSpan) { bestN = cnt; best = q; }
+    // Düz çizgiye (dip çizgi) oturan çok yassı ya da dev elipsler yay değildir
+    const ax = ellipseAxes(q);
+    if (!ax || ax.minor < 0.1 * ax.major || ax.major > 4 * maxDim) continue;
+    const a = arcScore(q, xs, ys, step, 1.5);
+    if (a.hi - a.lo < minSpan || !a.score) continue;
+    // En iyi 12 farklı aday (merkezleri 10 px'ten uzak)
+    const c = conicCenter(q)!;
+    const same = top.findIndex((t) => Math.hypot(t.c.x - c.x, t.c.y - c.y) < 10);
+    if (same >= 0) { if (a.score > top[same]!.score) top[same] = { q, score: a.score, c }; }
+    else top.push({ q, score: a.score, c });
+    top.sort((p, r) => r.score - p.score);
+    if (top.length > 12) top.pop();
   }
-  return best;
+  return top.map((t) => t.q);
+}
+
+/**
+ * Süreklilik: elipsin desteklenen kavisi boyunca (0,5° adım) örnek noktaların kaçında çizgi pikseli var (3x3).
+ * Boyalı yay ≈ 1; iki ayrı yapıyı birleştiren elips düşük.
+ */
+function continuity(q: Conic, c: Vec2, cov: boolean[], pool: Uint8Array, w: number, h: number): number {
+  let hit = 0, n = 0;
+  for (let k = 0; k < 720; k++) {
+    const t = -Math.PI + (2 * Math.PI * (k + 0.5)) / 720;
+    if (!cov[Math.floor(((t + Math.PI) / (2 * Math.PI)) * 36) % 36]) continue;
+    const dx = Math.cos(t), dy = Math.sin(t);
+    const A = q[0] * dx * dx + q[1] * dx * dy + q[2] * dy * dy;
+    const B = 2 * q[0] * c.x * dx + q[1] * (c.x * dy + c.y * dx) + 2 * q[2] * c.y * dy + q[3] * dx + q[4] * dy;
+    const D = B * B - 4 * A * conicValue(q, c);
+    if (D < 0 || A === 0) continue;
+    const r = (-B + Math.sqrt(D)) / (2 * A);
+    const x = Math.round(c.x + r * dx), y = Math.round(c.y + r * dy);
+    if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1) continue;
+    n++;
+    let f = false;
+    for (let yy = -1; yy <= 1 && !f; yy++) for (let xx = -1; xx <= 1; xx++) if (pool[(y + yy) * w + x + xx]) { f = true; break; }
+    if (f) hit++;
+  }
+  return n ? hit / n : 0;
 }
 
 function coverageOf(q: Conic, c: Vec2, xs: number[], ys: number[], tol: number): { cov: boolean[]; support: number } {
@@ -267,36 +344,49 @@ function coverageOf(q: Conic, c: Vec2, xs: number[], ys: number[], tol: number):
 export function detectThreeArc(rgb: Uint8Array, w: number, h: number, rim: Box, opts: ArcDetectOptions = {}): ThreeArc | null {
   const o = { ...DEF, ...opts };
   const mask = lineMask(rgb, w, h, rim.y2, o);
-  const comps = components(mask, w, h, o.minSize);
   const rimW = rim.x2 - rim.x1;
-  let best: ThreeArc | null = null;
-  for (const cp of comps) {
-    const span = Math.max(...cp.xs) - Math.min(...cp.xs);
-    if (span < o.minSpanRim * rimW || thickness(cp.xs, cp.ys) < 3) continue;
-    // Bileşen başka çizgilerle (dip çizgi, serbest atış yuvarlağı) birleşmiş olabilir: RANSAC ile en çok pikseli
-    // tutan elips, sonra yalnız onun pikselleriyle yeniden oturtma.
-    let q = ransacEllipse(cp.xs, cp.ys, o.minSpanRim * rimW);
-    if (!q) continue;
+  const minSpan = o.minSpanRim * rimW;
+  // Havuz: kavisli parçalar (düz çizgiler, ör. boyalı alan ve dip çizgi, elenir). Yay oyuncu ya da çizgi kesişimiyle
+  // birkaç parçaya bölünmüş olabilir; elips bütün havuzda aranır ki parçalar birlikte desteklesin.
+  const xs: number[] = [], ys: number[] = [];
+  for (const cp of components(mask, w, h, Math.round(o.minSize / 3))) {
+    if (thickness(cp.xs, cp.ys) < 1.5) continue;
+    for (let k = 0; k < cp.xs.length; k++) { xs.push(cp.xs[k]!); ys.push(cp.ys[k]!); }
+  }
+  if (xs.length < o.minSize) return null;
+  const pool = new Uint8Array(w * h);
+  for (let k = 0; k < xs.length; k++) pool[ys[k]! * w + xs[k]!] = 1;
+  let best: (ThreeArc & { score: number }) | null = null;
+  for (let q of ransacEllipse(xs, ys, minSpan, Math.max(w, h), 1500)) {
+    // Yalnız elipse yakın piksellerle yeniden oturt (iki tur)
     for (let it = 0; it < 2; it++) {
       const ix: number[] = [], iy: number[] = [];
-      for (let k = 0; k < cp.xs.length; k++) if (conicDistance(q, { x: cp.xs[k]!, y: cp.ys[k]! }) <= 2) { ix.push(cp.xs[k]!); iy.push(cp.ys[k]!); }
+      for (let k = 0; k < xs.length; k++) if (conicDistance(q, { x: xs[k]!, y: ys[k]! }) <= 2) { ix.push(xs[k]!); iy.push(ys[k]!); }
       const q2 = ix.length >= 6 ? fitEllipse(ix, iy) : null;
       if (!q2) break;
       q = q2;
     }
-    const inl = cp.xs.map((x, k) => conicDistance(q!, { x, y: cp.ys[k]! })).filter((d) => d <= 2);
-    const fit = median(inl);
     const c = conicCenter(q);
-    if (!c || fit > o.maxFitPx) continue;
-    // Çember yayın çevrelediği bölgede olmalı: çemberin x'i elips merkezinin yarı genişliği içinde
-    if (Math.abs((rim.x1 + rim.x2) / 2 - c.x) > span) continue;
-    const { cov, support } = coverageOf(q, c, cp.xs, cp.ys, 2);
-    const ixs = cp.xs.filter((x, k) => conicDistance(q!, { x, y: cp.ys[k]! }) <= 2);
-    const arcSpan = Math.max(...ixs) - Math.min(...ixs);
-    if (arcSpan < o.minSpanRim * rimW || support < o.minSize) continue;
-    if (!best || support > best.support) best = { conic: q, center: c, coverage: cov, spanPx: arcSpan, fitPx: fit, support };
+    const ax = ellipseAxes(q);
+    if (!c || !ax || ax.minor < 0.1 * ax.major) continue;
+    const run = arcScore(q, xs, ys, 1, 2);
+    const inl: number[] = [];
+    for (let k = 0; k < xs.length; k++) { const d = conicDistance(q, { x: xs[k]!, y: ys[k]! }); if (d <= 2) inl.push(d); }
+    const fit = median(inl);
+    const arcSpan = run.hi - run.lo;
+    // Görülen yay = yalnız ana kesintisiz kavis (elipsin başka çizgilere değdiği yerler sayılmaz)
+    const cov = run.bins, support = run.score;
+    if (fit > o.maxFitPx || arcSpan < minSpan || support < o.minSize) continue;
+    // Çember yayın çevrelediği bölgede olmalı
+    if (Math.abs((rim.x1 + rim.x2) / 2 - c.x) > arcSpan) continue;
+    const cont = continuity(q, c, cov, pool, w, h);
+    if (cont < 0.5) continue;
+    const score = run.score * cont * cont;
+    if (!best || score > best.score) best = { conic: q, center: c, coverage: cov, spanPx: arcSpan, fitPx: fit, support, score };
   }
-  return best;
+  if (!best) return null;
+  const { score: _s, ...arc } = best;
+  return arc;
 }
 
 export type LinePointsDecision = { points: 2 | 3 | null; distancePx: number; reason?: 'band' | 'outside_coverage' };

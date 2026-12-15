@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ b951341. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ 86fc466. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Karar motoru. M0 iskeleti: uçtan uca akış çalışır; P3 (Kalman/parabol), P6 (atış türü) ve
 // P7 (zamansal sınıflandırıcı) M2/M5'te bu iskeletin içine yerleşir.
 

@@ -1,4 +1,4 @@
-// OTOMATİK KOPYA: hoopsight/engine/src/index.ts @ b951341. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/index.ts @ 86fc466. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 export * from './types';
 export * from './config';
 export * from './geometry';
