@@ -1,10 +1,12 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/lines.ts @ ead17bb. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/lines.ts @ dd936d8. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // P8 (brief §4.1): üçlük çizgisi görünüyorsa 2/3 kararı çizgiye göre, kalibrasyonsuz (karar 2026-12-15).
 //
-// Kamera sabit olduğu için yay bir kez aranır: oyuncuların silindiği medyan karede beyaz çizgi pikselleri
-// (yerel sırt: iki yandaki komşudan belirgin parlak, renksiz) -> bağlı bileşenler -> kavisli büyük bileşenlere
-// elips (Halír–Flusser doğrudan elips oturtma). Üçlük yayı: çembere göre çok geniş, düzgün oturan elips.
+// Kamera sabit olduğu için yay bir kez aranır: oyuncuların silindiği medyan karede çizgi pikselleri
+// (yerel sırt: iki yandaki komşudan belirgin parlak ya da koyu, renksiz; açık zeminde çizgiler siyah olabilir)
+// -> bağlı bileşenler -> kavisli büyük bileşenlere elips (Halír–Flusser doğrudan elips oturtma).
+// Üçlük yayı: çembere göre çok geniş, düzgün oturan elips; merkezi (çemberin zemindeki izdüşümü) çemberin
+// belirgin altında olmalı (ağaç, çit gibi ufuk çizgisindeki sahte yayları eler).
 // Karar: ayak noktası elipsin dışında -> 3, içinde -> 2; çizgiye bant kadar yakınsa ya da ayak yayın görülen
 // kısmının açısal kapsamı dışındaysa (ör. köşedeki düz bölüm) -> belirsiz (null).
 
@@ -39,9 +41,20 @@ export type ArcDetectOptions = {
   minSpanRim?: number;
   /** Elipse medyan uzaklık üst sınırı (piksel). */
   maxFitPx?: number;
+  /** Çizgi rengi: açık (beyaz), koyu (siyah) ya da ikisi (ayrı ayrı aranır, en iyisi seçilir). */
+  polarity?: 'light' | 'dark' | 'both';
+  /** Elips merkezi çember merkezinin altında en az bu × çember genişliği (çember 3,05 m'de, çapı 0,46 m: altındaki zemin
+   *  noktası düz bakışta kamera yüksekliğinden bağımsız ~6,6 genişlik aşağıda; perspektif elips merkezini biraz yukarı kaydırır). */
+  minDropRim?: number;
+  /** Elips merkezi çemberden yatayda en çok bu × çember genişliği uzakta (yay çemberin altındaki noktayı çevreler). */
+  maxOffRim?: number;
+  /** Büyük yarı eksen ≥ bu × çember genişliği (üçlük 6,75 m / 0,46 m ≈ 15; serbest atış yuvarlağı 1,8 m ≈ 4, yakında ≤ ~9). */
+  minMajorRim?: number;
+  /** Yayın görülen kısmının çizgi pikseliyle kaplı payı (gerçek yay neredeyse kesintisiz; parça birleşimleri değil). */
+  minContinuity?: number;
 };
 
-const DEF: Required<ArcDetectOptions> = { ridgeT: 25, maxSat: 60, minSize: 150, minSpanRim: 12, maxFitPx: 1.5 };
+const DEF: Required<ArcDetectOptions> = { ridgeT: 25, maxSat: 60, minSize: 150, minSpanRim: 12, maxFitPx: 1.5, polarity: 'both', minDropRim: 4, maxOffRim: 4, minMajorRim: 10, minContinuity: 0.75 };
 
 // ---------- doğrusal cebir (3x3) ----------
 
@@ -174,8 +187,9 @@ export function scaleConic(q: Conic, s: number): Conic {
 // ---------- çizgi pikselleri ----------
 
 /** RGB (w*h*3) -> beyaz çizgi maskesi. Yalnız çemberin altındaki satırlar (zemin) taranır. */
-export function lineMask(rgb: Uint8Array, w: number, h: number, yFrom: number, opts: ArcDetectOptions = {}): Uint8Array {
+export function lineMask(rgb: Uint8Array, w: number, h: number, yFrom: number, opts: ArcDetectOptions = {}, dark = false): Uint8Array {
   const o = { ...DEF, ...opts };
+  const sg = dark ? -1 : 1;
   const k = Math.max(2, Math.round(w / 160));
   const L = new Float32Array(w * h);
   for (let i = 0, p = 0; i < w * h; i++, p += 3) L[i] = (rgb[p]! + rgb[p + 1]! + rgb[p + 2]!) / 3;
@@ -188,7 +202,7 @@ export function lineMask(rgb: Uint8Array, w: number, h: number, yFrom: number, o
       if (sat >= o.maxSat) continue;
       const v = L[i]!;
       for (const [dx, dy] of dirs) {
-        if (v - L[i + dy * w + dx]! > o.ridgeT && v - L[i - dy * w - dx]! > o.ridgeT) { m[i] = 1; break; }
+        if (sg * (v - L[i + dy * w + dx]!) > o.ridgeT && sg * (v - L[i - dy * w - dx]!) > o.ridgeT) { m[i] = 1; break; }
       }
     }
   }
@@ -330,7 +344,16 @@ function continuity(q: Conic, c: Vec2, cov: boolean[], pool: Uint8Array, w: numb
  */
 export function detectThreeArc(rgb: Uint8Array, w: number, h: number, rim: Box, opts: ArcDetectOptions = {}): ThreeArc | null {
   const o = { ...DEF, ...opts };
-  const mask = lineMask(rgb, w, h, rim.y2, o);
+  let best: (ThreeArc & { score: number }) | null = null;
+  for (const dark of o.polarity === 'both' ? [false, true] : [o.polarity === 'dark']) {
+    const a = detectInMask(lineMask(rgb, w, h, rim.y2, o, dark), w, h, rim, o);
+    if (a && (!best || a.score > best.score)) best = a;
+  }
+  if (!best) return null;
+  return { conic: best.conic, center: best.center, coverage: best.coverage, spanPx: best.spanPx, fitPx: best.fitPx, support: best.support };
+}
+
+function detectInMask(mask: Uint8Array, w: number, h: number, rim: Box, o: Required<ArcDetectOptions>): (ThreeArc & { score: number }) | null {
   const rimW = rim.x2 - rim.x1;
   const minSpan = o.minSpanRim * rimW;
   // Havuz: kavisli parçalar (düz çizgiler, ör. boyalı alan ve dip çizgi, elenir). Yay oyuncu ya da çizgi kesişimiyle
@@ -366,13 +389,20 @@ export function detectThreeArc(rgb: Uint8Array, w: number, h: number, rim: Box, 
     if (fit > o.maxFitPx || arcSpan < minSpan || support < o.minSize) continue;
     // Çember yayın çevrelediği bölgede olmalı
     if (Math.abs((rim.x1 + rim.x2) / 2 - c.x) > arcSpan) continue;
+    // Çembere göre yer: merkez çemberin altındaki zemin noktası civarında, yay üçlük ölçüsünde
+    const rcx = (rim.x1 + rim.x2) / 2, rcy = (rim.y1 + rim.y2) / 2;
+    if (c.y - rcy < o.minDropRim * rimW || Math.abs(c.x - rcx) > o.maxOffRim * rimW || ax.major < o.minMajorRim * rimW) continue;
+    // Üçlük yayı potanın saha tarafında: görülen kısım elipsin alt (kameraya yakın) yarısında. Ufuktaki çizgiler,
+    // çatı ve çit kenarları elipsin üst yarısına düşer.
+    let upper = 0;
+    for (let b = 0; b < 36; b++) if (cov[b] && Math.sin(-Math.PI + ((b + 0.5) * Math.PI) / 18) < -0.17) upper++;
+    if (upper > 1) continue;
     const cont = continuity(q, c, cov, pool, w, h);
-    if (cont < 0.5) continue;
+    if (cont < o.minContinuity) continue;
     const score = run.score * cont * cont;
     if (!best || score > best.score) best = { conic: q, center: c, coverage: cov, spanPx: arcSpan, fitPx: fit, support, score };
   }
-  if (!best) return null;
-  return { conic: best.conic, center: best.center, coverage: best.coverage, spanPx: best.spanPx, fitPx: best.fitPx, support: best.support };
+  return best;
 }
 
 export type LinePointsDecision = { points: 2 | 3 | null; distancePx: number; reason?: 'band' | 'outside_coverage' };
