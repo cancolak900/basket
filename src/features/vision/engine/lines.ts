@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/lines.ts @ d956d4a. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/lines.ts @ a6b95a1. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // P8 (brief §4.1): üçlük çizgisi görünüyorsa 2/3 kararı çizgiye göre, kalibrasyonsuz (karar 2026-12-15).
 //
 // Kamera sabit olduğu için yay bir kez aranır: oyuncuların silindiği medyan karede çizgi pikselleri

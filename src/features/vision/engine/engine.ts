@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ d956d4a. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ a6b95a1. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Karar motoru. M0 iskeleti: uçtan uca akış çalışır; P3 (Kalman/parabol), P6 (atış türü) ve
 // P7 (zamansal sınıflandırıcı) M2/M5'te bu iskeletin içine yerleşir.
 
@@ -7,6 +7,7 @@ import type { EngineConfig } from './config';
 import { applyHomography } from './geometry';
 import { decidePointsByLine } from './lines';
 import { decidePosition } from './positions';
+import { classifyShotType, shotTypeFeatures } from './shottype';
 import { decidePointsByDistance } from './threepoint';
 import type { Ambiguity, Calibration, Detection, FrameInput, ShotEvent, ShotType, Vec2 } from './types';
 import { classifyZone } from './zones';
@@ -214,24 +215,52 @@ export class BasketEngine {
     return [];
   }
 
+  /** Bırakış: topun tMax'tan önce bir oyuncu kutusunun içinde son görüldüğü iz noktası ve o kutu. */
+  private findRelease(tMax: number): { t: number; x: number; y: number; box: Box } | undefined {
+    // Oyuncular yalnız tam karede bulunur (5 Hz); kırpıntı karelerinde liste boş. En yakın dolu kare (±300 ms).
+    const at = (t: number) => {
+      let bestI = -1;
+      for (let i = 0; i < this.players.length; i++) {
+        const [pt, bs] = this.players[i]!;
+        if (bs.length && Math.abs(pt - t) <= 300 && (bestI < 0 || Math.abs(pt - t) < Math.abs(this.players[bestI]![0] - t))) bestI = i;
+      }
+      return bestI < 0 ? [] : this.players[bestI]![1];
+    };
+    for (let i = this.track.length - 1; i >= 0; i--) {
+      const [t, x, y] = this.track[i]!;
+      if (t > tMax) continue;
+      for (const b of at(t)) {
+        const m = 0.15 * (b.x2 - b.x1);
+        if (x > b.x1 - m && x < b.x2 + m && y > b.y1 - m && y < b.y2) return { t, x, y, box: b };
+      }
+    }
+    return undefined;
+  }
+
+  /** §4.3 atış türü (turnike/smaç), poz gelene kadar top izi + oyuncu kutusu kurallarıyla. */
+  private shotType(t: number): { type: ShotType; info?: ShotEvent['shotTypeInfo'] } {
+    if (this.opts.mode === 'free_throw') return { type: 'free_throw' };
+    if (!this.rim) return { type: 'jump_shot' };
+    const court = this.calib?.court;
+    let feetM: number | undefined;
+    if (court && this.shotFeetPx.length) {
+      const fc = this.shotFeetPx.map((p) => applyHomography(court.H, p));
+      feetM = Math.min(...fc.map((p) => Math.hypot(p.x, p.y)));
+    }
+    // Çember düzlemine varış: geçiş karesi; top kaybolduysa (fileye girdi ya da kadraj dışı) son görüldüğü an
+    const tArr = Math.min(t, this.lastBallT);
+    const f = shotTypeFeatures(this.track.map(([tt, x, y]) => [tt, x, y]), this.findRelease(tArr), this.rim, tArr, feetM);
+    if (!f) return { type: 'jump_shot' };
+    const d = classifyShotType(f, this.cfg.shotType);
+    return { type: d.type, info: { ...f, near: d.near } };
+  }
+
   /**
    * P5 (poz) gelene kadar yedek: topun son kez bir oyuncu kutusunun içinde görüldüğü an bırakış sayılır; o oyuncunun
    * bırakıştan önceki 0,8 sn içindeki en alçak kutusunun (yerdeyken) alt kenarından iki ayak noktası.
    */
   private shooterFeetFromBoxes(): Vec2[] {
-    const at = (t: number) => {
-      let bestI = -1;
-      for (let i = 0; i < this.players.length; i++) if (bestI < 0 || Math.abs(this.players[i]![0] - t) < Math.abs(this.players[bestI]![0] - t)) bestI = i;
-      return bestI < 0 ? [] : this.players[bestI]![1];
-    };
-    let rel: { t: number; box: Box } | undefined;
-    for (let i = this.track.length - 1; i >= 0 && !rel; i--) {
-      const [t, x, y] = this.track[i]!;
-      for (const b of at(t)) {
-        const m = 0.15 * (b.x2 - b.x1);
-        if (x > b.x1 - m && x < b.x2 + m && y > b.y1 - m && y < b.y2) { rel = { t, box: b }; break; }
-      }
-    }
+    const rel = this.findRelease(Infinity);
     if (!rel) return [];
     let low = rel.box, lowT = rel.t;
     for (const [t, boxes] of this.players) {
@@ -276,7 +305,8 @@ export class BasketEngine {
   }
 
   private resolve(t: number, crossedInside: boolean, conf: number, amb: Ambiguity[]): ShotEvent {
-    const shotType: ShotType = this.opts.mode === 'free_throw' ? 'free_throw' : 'jump_shot';
+    const st = this.shotType(t);
+    const shotType: ShotType = st.type;
     const pd = shotType === 'free_throw' || !this.cfg.threePoint ? null : this.decidePoints(this.cfg.threePoint);
     const z = classifyZone(this.shotFeet, shotType, this.cfg, this.shotLine);
     // §5: basket kararı belirsizse ıska.
@@ -309,6 +339,7 @@ export class BasketEngine {
       feet: this.shotFeet,
       ...(this.shotFeetPx.length ? { shooter: { t: this.shotFeetT, feetPx: this.shotFeetPx } } : {}),
       ...this.position(),
+      ...(st.info ? { shotTypeInfo: st.info } : {}),
       track: { pts, parabola: fitParabola(pts) },
     };
     this.stats.shots++;

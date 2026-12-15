@@ -58,6 +58,17 @@
     ],
     "boundaryBandDeg": 3
   },
+  "shotType": {
+    "_note": "Brief §4.3 turnike/smaç (poz gelene kadar). Ölçüler çember genişliği (w) cinsinden. Ayar: warmup (turnike 0,3–1,05 w tepe; serbest 2,2; üçlük 2,6–3,9), dondon. Yakınlık: kutu boyu ≤ nearBoxRim ve yatay ≤ nearDxRim (kalibrasyon varsa ayak ≤ nearFeetM).",
+    "nearBoxRim": 7.5,
+    "nearDxRim": 3,
+    "nearFeetM": 2.5,
+    "layupMinFlightMs": 100,
+    "layupMaxApexRim": 1.5,
+    "dunkMaxFlightMs": 400,
+    "dunkMinReleaseRim": -0.3,
+    "dunkMaxApexRim": 1
+  },
   "calibration": {
     "_note": "Brief §4.0. Telefon bu yükseklikten alçaksa 2/3 ve konum kapanır.",
     "minCameraHeightM": 1.0,

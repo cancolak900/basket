@@ -7,7 +7,7 @@ import { Camera, useCameraDevice, useCameraPermission } from 'react-native-visio
 import { Text } from '@/components/ui/text';
 import { useLandscape } from '@/features/play/use-orientation';
 import { useDeviceTilt } from '@/features/vision/device-tilt';
-import { sampleArc, type CourtCalibration, type PositionCode } from '@/features/vision/engine';
+import { sampleArc, type CourtCalibration, type PositionCode, type ShotType } from '@/features/vision/engine';
 import { visionTestEnabled } from '@/features/vision/flags';
 import { frameToScreen, screenToFrame } from '@/features/vision/geometry';
 import { useBasketVision } from '@/features/vision/use-basket-vision';
@@ -21,6 +21,7 @@ import { useCourtCalibration } from '@/features/vision/use-court-calibration';
 // Kütüphanenin anonim indirme sayacını kapat: cihazdan izinsiz istek gitmesin (docs/08).
 setTelemetryEnabled(false);
 
+const SHOT_TYPE_TR: Partial<Record<ShotType, string>> = { layup: 'turnike', dunk: 'smaç', free_throw: 'serbest atış', tip_in: 'dokundurma' };
 const POSITION_TR: Record<PositionCode, string> = {
   POTA_ALTI: 'pota altı', SERBEST: 'serbest atış', SAG_KOSE: 'sağ köşe', SAG_FORVET: 'sağ forvet', TEPE: 'tepe', SOL_FORVET: 'sol forvet', SOL_KOSE: 'sol köşe',
 };
@@ -164,6 +165,7 @@ export default function DevVision() {
         {last ? (
           <Text variant="label/m" style={{ color: last.made ? '#3BE37A' : '#FF5A5A' }}>
             Son: {last.made ? 'BASKET' : 'ISKA'} ({Math.round(last.conf.made * 100)}%)
+            {SHOT_TYPE_TR[last.shotType] ? ` · ${SHOT_TYPE_TR[last.shotType]}` : ''}
             {last.points !== undefined
               ? ` · ${last.points === null ? '2/3 belirsiz' : `${last.points} sayılık`} (${last.pointsMethod === 'line' ? 'çizgi' : `${last.distanceM?.toFixed(1)} m`})`
               : ''}
