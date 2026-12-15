@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/lines.ts @ 86fc466. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/lines.ts @ ead17bb. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // P8 (brief §4.1): üçlük çizgisi görünüyorsa 2/3 kararı çizgiye göre, kalibrasyonsuz (karar 2026-12-15).
 //
 // Kamera sabit olduğu için yay bir kez aranır: oyuncuların silindiği medyan karede beyaz çizgi pikselleri
@@ -324,19 +324,6 @@ function continuity(q: Conic, c: Vec2, cov: boolean[], pool: Uint8Array, w: numb
   return n ? hit / n : 0;
 }
 
-function coverageOf(q: Conic, c: Vec2, xs: number[], ys: number[], tol: number): { cov: boolean[]; support: number } {
-  const cnt = new Array<number>(36).fill(0);
-  let support = 0;
-  for (let k = 0; k < xs.length; k++) {
-    const p = { x: xs[k]!, y: ys[k]! };
-    if (conicDistance(q, p) > tol) continue;
-    support++;
-    const a = Math.atan2(p.y - c.y, p.x - c.x);
-    cnt[Math.floor(((a + Math.PI) / (2 * Math.PI)) * 36) % 36]!++;
-  }
-  return { cov: cnt.map((v) => v >= 3), support };
-}
-
 /**
  * Üçlük yayını arar. `rgb` genellikle küçültülmüş medyan kare (ör. 640x360); `rim` aynı ölçekte.
  * Bulamazsa (çizgi yok/silik/kısa) null: o zaman 2/3 için pota altı kalibrasyonu gerekir.
@@ -385,8 +372,7 @@ export function detectThreeArc(rgb: Uint8Array, w: number, h: number, rim: Box, 
     if (!best || score > best.score) best = { conic: q, center: c, coverage: cov, spanPx: arcSpan, fitPx: fit, support, score };
   }
   if (!best) return null;
-  const { score: _s, ...arc } = best;
-  return arc;
+  return { conic: best.conic, center: best.center, coverage: best.coverage, spanPx: best.spanPx, fitPx: best.fitPx, support: best.support };
 }
 
 export type LinePointsDecision = { points: 2 | 3 | null; distancePx: number; reason?: 'band' | 'outside_coverage' };
