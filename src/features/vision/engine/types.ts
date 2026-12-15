@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/types.ts @ f0f0cfb. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/types.ts @ 0236c6b. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Brief §9.2–9.3 veri tipleri. Bağımlılıksız; worklet, Node ve web'de aynı.
 
 export type Vec2 = { x: number; y: number };
@@ -36,6 +36,8 @@ export type FrameInput = {
 
 /** Kalibrasyon: görüntü -> saha (metre) homografisi ve çember. */
 export type Calibration = {
+  /** P4 saha kalibrasyonu (pota altı + ivmeölçer). Varsa 2/3 kararı mesafeyle verilir (§4.1). */
+  court?: import('./calibration').CourtCalibration;
   /** 3x3, satır öncelikli, görüntü pikseli -> saha metre. */
   H: number[];
   /** Çember kutusu (görüntü pikseli). */
@@ -53,6 +55,12 @@ export type ShotEvent = {
   made: boolean;
   conf: { made: number; zone: number; player: number };
   line: LineState;
+  /** §4.1: 2, 3 ya da null (belirsiz). Saha kalibrasyonu ve ayak noktası yoksa alan yok. */
+  points?: 2 | 3 | null;
+  pointsMethod?: 'distance' | 'line';
+  /** Potaya en yakın ayağın mesafesi (metre) ve kullanılan bant. */
+  distanceM?: number;
+  bandM?: number;
   ambiguity?: Ambiguity[];
   /** Atış anındaki iki ayak noktası (saha, metre). */
   feet: Vec2[];

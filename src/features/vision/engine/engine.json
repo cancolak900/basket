@@ -1,6 +1,7 @@
 {
   "version": 1,
   "court": {
+    "_legacy": "Eski çizgi tabanlı bölge kodu (zones.ts) için. Motor brief §4'e göre yeniden yazılınca threePoint/positions/calibration kullanılacak ve bu blok kaldırılacak.",
     "_note": "Saha koordinatı (metre): orijin = çemberin zemin izdüşümü, +x = oyuncunun sağı (potaya bakarken), +y = dip çizgiden sahaya doğru.",
     "rimToBaseline": 1.575,
     "threePointRadius": 6.75,
@@ -9,6 +10,58 @@
     "freeThrowCircleRadius": 1.8,
     "paintHalfWidth": 2.45,
     "lineWidth": 0.05
+  },
+  "threePoint": {
+    "_note": "Brief §4.1 (karar 2026-12-08). Üçlük çizgisi görünüyorsa karar çizgiye göre; görünmüyorsa potaya radiusM mesafesi (6,25 m). Ölçülen nokta: iki ayağın potaya en yakın noktası.",
+    "radiusM": 6.25,
+    "_bandNote": "Belirsizlik bandı = max(minBandM, bandSigmaK × kalibrasyonun o noktadaki mesafe belirsizliği). Bant içi → belirsiz (şut geçersiz, hak harcanmaz).",
+    "minBandM": 0.15,
+    "bandSigmaK": 2
+  },
+  "positions": {
+    "_note": "Brief §4.2. Açılar potadan bakışla: 0° sağ dip çizgi, 180° sol dip çizgi. POTA_ALTI ve SERBEST açı dilimlerinden önce denenir.",
+    "potaAltiM": 1.5,
+    "serbest": {
+      "distanceM": 4.2,
+      "toleranceM": 0.6,
+      "fromDeg": 65,
+      "toDeg": 115
+    },
+    "angles": [
+      {
+        "name": "SAG_KOSE",
+        "from": 0,
+        "to": 25
+      },
+      {
+        "name": "SAG_FORVET",
+        "from": 25,
+        "to": 65
+      },
+      {
+        "name": "TEPE",
+        "from": 65,
+        "to": 115
+      },
+      {
+        "name": "SOL_FORVET",
+        "from": 115,
+        "to": 155
+      },
+      {
+        "name": "SOL_KOSE",
+        "from": 155,
+        "to": 180
+      }
+    ],
+    "boundaryBandDeg": 3
+  },
+  "calibration": {
+    "_note": "Brief §4.0. Telefon bu yükseklikten alçaksa 2/3 ve konum kapanır.",
+    "minCameraHeightM": 1.0,
+    "rimHeightM": 3.05,
+    "rimDiameterM": 0.45,
+    "standStillMs": 2000
   },
   "zones": {
     "angles": [

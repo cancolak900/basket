@@ -1,10 +1,11 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ f0f0cfb. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ 0236c6b. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Karar motoru. M0 iskeleti: uçtan uca akış çalışır; P3 (Kalman/parabol), P6 (atış türü) ve
 // P7 (zamansal sınıflandırıcı) M2/M5'te bu iskeletin içine yerleşir.
 
 import type { EngineConfig } from './config';
 import { applyHomography } from './geometry';
+import { decidePointsByDistance } from './threepoint';
 import type { Ambiguity, Calibration, Detection, FrameInput, ShotEvent, ShotType, Vec2 } from './types';
 import { classifyZone } from './zones';
 
@@ -56,6 +57,11 @@ export class BasketEngine {
   private feetCourt: Vec2[] = [];
   private shotFeet: Vec2[] = [];
   private shotLine?: FrameInput['lineObservation'];
+  /** Oyuncu kutuları geçmişi (şutörü ve ayak noktasını bulmak için), shot.windowMs kadar. */
+  private players: Array<[number, Box[]]> = [];
+  private feetPx: Vec2[] = [];
+  /** Şut başladığında bulunan şutör ayak noktaları (görüntü pikseli). */
+  private shotFeetPx: Vec2[] = [];
   private stats = { shots: 0, ambiguous: 0 };
   status: EngineStatus = 'no_calibration';
 
@@ -91,7 +97,13 @@ export class BasketEngine {
     if (!this.calib || this.status !== 'ok') return [];
     const { classes, minScore } = this.cfg.detector;
 
-    if (f.feet?.length) this.feetCourt = f.feet.map((p) => applyHomography(this.calib!.H, p));
+    if (f.feet?.length) {
+      this.feetPx = f.feet;
+      this.feetCourt = f.feet.map((p) => applyHomography(this.calib!.H, p));
+    }
+    const ps = f.detections.filter((d) => d.cls === classes.player && d.score >= minScore.player);
+    this.players.push([f.t, ps.map(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2 }))]);
+    while (this.players.length && this.players[0]![0] < f.t - this.cfg.shot.windowMs) this.players.shift();
     this.trackRim(best(f.detections, classes.rim, minScore.rim));
 
     const ball = best(f.detections, classes.ball, minScore.ball);
@@ -156,6 +168,7 @@ export class BasketEngine {
         this.tAbove = f.t;
         this.netMax = 0;
         this.shotFeet = this.feetCourt.slice();
+        this.shotFeetPx = this.feetPx.length ? this.feetPx.slice() : this.shooterFeetFromBoxes();
         this.shotLine = f.lineObservation;
       }
       return [];
@@ -197,8 +210,43 @@ export class BasketEngine {
     return [];
   }
 
+  /**
+   * P5 (poz) gelene kadar yedek: topun son kez bir oyuncu kutusunun içinde görüldüğü an bırakış sayılır; o oyuncunun
+   * bırakıştan önceki 0,8 sn içindeki en alçak kutusunun (yerdeyken) alt kenarından iki ayak noktası.
+   */
+  private shooterFeetFromBoxes(): Vec2[] {
+    const at = (t: number) => {
+      let bestI = -1;
+      for (let i = 0; i < this.players.length; i++) if (bestI < 0 || Math.abs(this.players[i]![0] - t) < Math.abs(this.players[bestI]![0] - t)) bestI = i;
+      return bestI < 0 ? [] : this.players[bestI]![1];
+    };
+    let rel: { t: number; box: Box } | undefined;
+    for (let i = this.track.length - 1; i >= 0 && !rel; i--) {
+      const [t, x, y] = this.track[i]!;
+      for (const b of at(t)) {
+        const m = 0.15 * (b.x2 - b.x1);
+        if (x > b.x1 - m && x < b.x2 + m && y > b.y1 - m && y < b.y2) { rel = { t, box: b }; break; }
+      }
+    }
+    if (!rel) return [];
+    let low = rel.box;
+    for (const [t, boxes] of this.players) {
+      if (t < rel.t - 800 || t > rel.t) continue;
+      const w = low.x2 - low.x1;
+      for (const b of boxes) {
+        const same = Math.abs((b.x1 + b.x2) / 2 - (rel.box.x1 + rel.box.x2) / 2) < 0.6 * w;
+        if (same && b.y2 > low.y2) low = b;
+      }
+    }
+    const w = low.x2 - low.x1;
+    return [{ x: low.x1 + 0.3 * w, y: low.y2 }, { x: low.x2 - 0.3 * w, y: low.y2 }];
+  }
+
   private resolve(t: number, crossedInside: boolean, conf: number, amb: Ambiguity[]): ShotEvent {
     const shotType: ShotType = this.opts.mode === 'free_throw' ? 'free_throw' : 'jump_shot';
+    const pd = this.calib?.court && this.cfg.threePoint && shotType !== 'free_throw'
+      ? decidePointsByDistance(this.shotFeetPx, this.calib.court, this.cfg.threePoint)
+      : null;
     const z = classifyZone(this.shotFeet, shotType, this.cfg, this.shotLine);
     // §5: basket kararı belirsizse ıska.
     const made = crossedInside && conf >= this.cfg.made.minConfidence;
@@ -220,6 +268,7 @@ export class BasketEngine {
       // conf.made = basket olma olasılığı (0-1). player: oyuncu kilidi P5'te gelecek.
       conf: { made: crossedInside ? conf : 1 - conf, zone: z.conf, player: 1 },
       line: z.line,
+      ...(pd ? { points: pd.points, pointsMethod: pd.method, distanceM: Math.round(pd.distanceM * 100) / 100, bandM: Math.round(pd.bandM * 100) / 100 } : {}),
       ...(ambiguity.length ? { ambiguity } : {}),
       feet: this.shotFeet,
       track: { pts, parabola: fitParabola(pts) },

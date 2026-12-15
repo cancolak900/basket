@@ -5,7 +5,7 @@ import { useResizer } from 'react-native-vision-camera-resizer';
 import { createSynchronizable, scheduleOnRN } from 'react-native-worklets';
 
 import { cropYuvToRgb, type CropRect } from './crop';
-import { BasketEngine, mergeDetections, planCrops, roiForTier, type Calibration, type Detection, type EngineConfig, type ShotEvent } from './engine';
+import { BasketEngine, mergeDetections, planCrops, roiForTier, type Calibration, type CourtCalibration, type Detection, type EngineConfig, type ShotEvent } from './engine';
 import engineJson from './engine/engine.json';
 import { MODEL_VERSION, PLACEHOLDER, TIER, useBundledDetectors } from './models';
 
@@ -37,7 +37,14 @@ const lastFullAt = createSynchronizable(0);
 // NV21 (V önce) mi: Android'de cihaz sınaması gerekebilir; dev ekranında değiştirilebilir
 const vuOrder = createSynchronizable(false);
 
-export function useBasketVision(opts: { onShot?: (e: ShotEvent) => void; active?: boolean } = {}) {
+export function useBasketVision(
+  opts: {
+    onShot?: (e: ShotEvent) => void;
+    /** Her işlenen karede (birleştirilmiş tespitler + motorun izlediği çember); ör. saha kalibrasyonu. */
+    onFrame?: (f: { t: number; w: number; h: number; dets: Detection[] }, rim: Calibration['rim'] | undefined) => void;
+    active?: boolean;
+  } = {},
+) {
   const models = useBundledDetectors();
   const fullDet = useObjectDetector(models.full ?? PLACEHOLDER, { preventLoad: !models.full });
   const sameModel = models.full?.modelPath === models.crop?.modelPath;
@@ -55,9 +62,11 @@ export function useBasketVision(opts: { onShot?: (e: ShotEvent) => void; active?
   const t0 = useRef(0);
   const lastRimSeen = useRef(0);
   const onShot = useRef(opts.onShot);
+  const onFrame = useRef(opts.onFrame);
   useEffect(() => {
     onShot.current = opts.onShot;
-  }, [opts.onShot]);
+    onFrame.current = opts.onFrame;
+  }, [opts.onShot, opts.onFrame]);
   const [engineState, setEngineState] = useState<ReturnType<BasketEngine['debugState']> | undefined>();
 
   const applyCrop = useCallback((c: CropRect | null) => {
@@ -92,6 +101,15 @@ export function useBasketVision(opts: { onShot?: (e: ShotEvent) => void; active?
     applyBallCrop(null);
     lastFullAt.setBlocking(0);
   }, [applyCrop, applyBallCrop]);
+
+  /** Saha kalibrasyonu (pota altı adımı) bitince: motor 2/3 kararını mesafeyle vermeye başlar (brief §4.1). */
+  const setCourt = useCallback((court: CourtCalibration | null) => {
+    const e = engine.current;
+    if (!e || !calib) return;
+    const c: Calibration = court ? { ...calib, H: court.H, court } : { ...calib, H: [1, 0, 0, 0, 1, 0, 0, 0, 1] };
+    e.setCalibration({ ...c, rim: e.debugState().rim ?? c.rim });
+    setCalib(c);
+  }, [calib]);
 
   /** Çemberi elle ver (görüntü pikseli, merkez). Genişlik bilinmiyorsa kare genişliğinin %4'ü. */
   const setManualRim = useCallback(
@@ -134,6 +152,7 @@ export function useBasketVision(opts: { onShot?: (e: ShotEvent) => void; active?
       }
 
       const out = engine.current.push({ t, detections: dets });
+      onFrame.current?.({ t, w: f.w, h: f.h, dets }, engine.current.debugState().rim);
       // Şut penceresinde tam kareyi seyrelt (kırpıntı hızlı dönsün)
       const dbg = engine.current.debugState();
       setEngineState(dbg);
@@ -270,6 +289,7 @@ export function useBasketVision(opts: { onShot?: (e: ShotEvent) => void; active?
     events,
     engineState,
     setManualRim,
+    setCourt,
     reset,
     setVuOrder: (v: boolean) => vuOrder.setBlocking(v),
     tier: TIER,

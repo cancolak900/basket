@@ -6,12 +6,16 @@ import { Camera, useCameraDevice, useCameraPermission } from 'react-native-visio
 
 import { Text } from '@/components/ui/text';
 import { useLandscape } from '@/features/play/use-orientation';
+import { useDeviceTilt } from '@/features/vision/device-tilt';
+import type { CourtCalibration } from '@/features/vision/engine';
 import { visionTestEnabled } from '@/features/vision/flags';
 import { frameToScreen, screenToFrame } from '@/features/vision/geometry';
 import { useBasketVision } from '@/features/vision/use-basket-vision';
+import { useCourtCalibration } from '@/features/vision/use-court-calibration';
 
 // Görüntü işleme test ekranı: hoopsight motoru (RF-DETR Nano + TS karar motoru).
 // Tam kare + pota kırpıntısı, çember otomatik bulunur (dokunarak elle de verilebilir), basket/ıska canlı sayılır.
+// "Saha kalibrasyonu": pota altı adımı + ivmeölçer -> 2/3 kararı mesafeyle (brief §4.0–4.1).
 
 // Kütüphanenin anonim indirme sayacını kapat: cihazdan izinsiz istek gitmesin (docs/08).
 setTelemetryEnabled(false);
@@ -23,7 +27,13 @@ export default function DevVision() {
   const { hasPermission, requestPermission } = useCameraPermission();
   const device = useCameraDevice('back');
   const { width: vw, height: vh } = useWindowDimensions();
-  const v = useBasketVision();
+  const tilt = useDeviceTilt();
+  const setCourtRef = useRef<(c: CourtCalibration | null) => void>(() => {});
+  const cc = useCourtCalibration({ tilt, focal35: device?.focalLength, onCalibrated: (c) => setCourtRef.current(c) });
+  const v = useBasketVision({ onFrame: cc.feed });
+  useEffect(() => {
+    setCourtRef.current = v.setCourt;
+  }, [v.setCourt]);
   const [vu, setVu] = useState(false);
   const [fps, setFps] = useState(0);
   const counter = useRef({ n: 0, since: 0 });
@@ -71,6 +81,20 @@ export default function DevVision() {
     error: `Hata: ${v.error}`,
   }[v.status];
   const ms = v.frame?.ms;
+  const deg = (r: number) => Math.round((r * 180) / Math.PI);
+  const ccs = cc.state;
+  const calibText =
+    ccs.step === 'under'
+      ? `Pota altı: ${ccs.seen ? `${(ccs.heldMs / 1000).toFixed(1)} / 2 sn` : 'oyuncu bekleniyor'}`
+      : ccs.step === 'failed'
+        ? `Kalibrasyon olmadı: ${ccs.reason}`
+        : ccs.step === 'done'
+          ? ccs.lowCamera
+            ? `Telefon alçak (${ccs.court.pose.heightM.toFixed(2)} m): telefonu biraz yükselt; 2/3 kapalı`
+            : v.calib?.court
+              ? `Saha: kamera ${ccs.court.pose.heightM.toFixed(2)} m, eğim ${deg(ccs.court.pose.pitchRad)}°${ccs.suspicious ? ` · şüpheli (çember oranı ${ccs.court.rimRangeRatio.toFixed(2)})` : ''}`
+              : 'Saha kalibrasyonu düştü (kamera değişti): yeniden yap'
+          : 'Saha kalibre değil (2/3 yok)';
 
   return (
     <View style={styles.flex}>
@@ -112,17 +136,35 @@ export default function DevVision() {
           {v.modelVersion} · {fps} kare/sn · tam {ms?.full ?? 0} ms · kırpıntı {ms?.crop ?? 0} ms · kopya {ms?.copy ?? 0} ms
         </Text>
         <Text variant="label/s" style={styles.white}>Motor: {v.engineState?.phase ?? '-'}</Text>
+        <Text variant="label/s" style={styles.white}>
+          {calibText} · telefon eğimi {tilt ? `${deg(tilt.pitchRad)}° / yatırma ${deg(tilt.rollRad)}°` : 'yok'}
+        </Text>
         <Text variant="hud/label" style={styles.white}>
           Basket {made} · Iska {v.events.length - made}
         </Text>
         {last ? (
           <Text variant="label/m" style={{ color: last.made ? '#3BE37A' : '#FF5A5A' }}>
-            Son: {last.made ? 'BASKET' : 'ISKA'} ({Math.round(last.conf.made * 100)}%){last.ambiguity?.length ? ` · ${last.ambiguity.join(', ')}` : ''}
+            Son: {last.made ? 'BASKET' : 'ISKA'} ({Math.round(last.conf.made * 100)}%)
+            {last.points !== undefined ? ` · ${last.points === null ? '2/3 belirsiz' : `${last.points} sayılık`} (${last.distanceM?.toFixed(1)} m)` : ''}
+            {last.ambiguity?.length ? ` · ${last.ambiguity.join(', ')}` : ''}
           </Text>
         ) : null}
       </View>
 
+      {ccs.step === 'under' ? (
+        <View style={styles.prompt} pointerEvents="none">
+          <Text variant="hud/label" style={styles.white}>Potanın altına git, 2 saniye dur</Text>
+          <Text variant="label/m" style={styles.white}>
+            {ccs.seen ? `${(ccs.heldMs / 1000).toFixed(1)} / 2 sn` : 'Ayakların ve pota kadrajda olmalı'}
+          </Text>
+        </View>
+      ) : null}
+
       <View style={styles.bar}>
+        <Btn
+          label={ccs.step === 'under' ? 'Kalibrasyonu iptal' : 'Saha kalibrasyonu'}
+          onPress={() => (ccs.step === 'under' ? cc.cancel() : v.calib ? cc.start() : undefined)}
+        />
         <Btn label="Sıfırla" onPress={v.reset} />
         <Btn
           label={vu ? 'Renk: VU' : 'Renk: UV'}
@@ -154,5 +196,6 @@ const styles = StyleSheet.create({
   dot: { position: 'absolute', width: 6, height: 6, borderRadius: 3, backgroundColor: '#FF5A1F' },
   hud: { position: 'absolute', top: 12, left: 56, gap: 2, padding: 8, borderRadius: 8, backgroundColor: 'rgba(0,0,0,0.5)' },
   bar: { position: 'absolute', right: 56, bottom: 12, flexDirection: 'row', gap: 8 },
+  prompt: { position: 'absolute', alignSelf: 'center', top: '40%', alignItems: 'center', gap: 4, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.65)' },
   btn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: 'rgba(0,0,0,0.6)' },
 });
