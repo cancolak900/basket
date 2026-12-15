@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/metrics.ts @ a6b95a1. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/metrics.ts @ 1a1d279. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // §6 metrikleri: olayları etiketlerle eşleştirir, güven sınırlarıyla raporlar.
 
 import { conservativeBounds } from './stats';

@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ a6b95a1. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ 1a1d279. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Karar motoru. M0 iskeleti: uçtan uca akış çalışır; P3 (Kalman/parabol), P6 (atış türü) ve
 // P7 (zamansal sınıflandırıcı) M2/M5'te bu iskeletin içine yerleşir.
 
@@ -249,7 +249,10 @@ export class BasketEngine {
     }
     // Çember düzlemine varış: geçiş karesi; top kaybolduysa (fileye girdi ya da kadraj dışı) son görüldüğü an
     const tArr = Math.min(t, this.lastBallT);
-    const f = shotTypeFeatures(this.track.map(([tt, x, y]) => [tt, x, y]), this.findRelease(tArr), this.rim, tArr, feetM);
+    // Bırakış en geç topun çemberin üstüne ilk çıktığı an: sonrasında fileden düşen top (kamera arkadayken) atış
+    // sonrası kolları yukarıdaki şutörün kutusuna düşer ve bırakış sanılır (warmup serbest atışları).
+    const rel = this.findRelease(Math.min(tArr, this.tAbove));
+    const f = shotTypeFeatures(this.track.map(([tt, x, y]) => [tt, x, y]), rel, this.rim, tArr, feetM);
     if (!f) return { type: 'jump_shot' };
     const d = classifyShotType(f, this.cfg.shotType);
     return { type: d.type, info: { ...f, near: d.near } };

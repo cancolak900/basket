@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/shottype.ts @ a6b95a1. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/shottype.ts @ 1a1d279. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Brief §4.3 (P6): atış türü — turnike ve smaç. Poz modeli gelene kadar top izi, çember ve oyuncu kutusundan kurallar.
 //
 // Ölçüler çember genişliği (w) cinsinden, ölçekten ve kamera uzaklığından bağımsız:
