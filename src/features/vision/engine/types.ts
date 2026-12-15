@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/types.ts @ 49d5d19. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/types.ts @ f1152f8. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Brief §9.2–9.3 veri tipleri. Bağımlılıksız; worklet, Node ve web'de aynı.
 
 export type Vec2 = { x: number; y: number };

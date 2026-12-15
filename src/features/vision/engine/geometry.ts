@@ -1,4 +1,4 @@
-// OTOMATİK KOPYA: hoopsight/engine/src/geometry.ts @ 49d5d19. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/geometry.ts @ f1152f8. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Saha geometrisi (brief §4). Saha koordinatı metre: orijin = çember izdüşümü,
 // +x = oyuncunun sağı (potaya bakarken), +y = dip çizgiden sahaya doğru.
 

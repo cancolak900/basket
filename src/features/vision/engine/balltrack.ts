@@ -1,5 +1,4 @@
-/* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/balltrack.ts @ 49d5d19. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/balltrack.ts @ f1152f8. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Top izi (yol haritası: "Topun gidişini gösterme"; Ball AI tarzı iz). Kare kare takip + kayıp kare doldurma.
 //
 // Takip: her karede en yüksek skorlu top değil, beklenen yere en yakın top seçilir. Beklenen yer son windowMs
@@ -39,7 +38,7 @@ export function fitPoly(ts: number[], vs: number[], t0: number, deg = 2): [numbe
   if (d === 0) return [0, 0, vs[n - 1]!];
   // Normal denklemler (en çok 3x3)
   const k = d + 1;
-  const A = new Array<number>(k * k).fill(0), B = new Array<number>(k).fill(0);
+  const A: number[] = Array.from({ length: k * k }, () => 0), B: number[] = Array.from({ length: k }, () => 0);
   for (let i = 0; i < n; i++) {
     const u = (ts[i]! - t0) / 1000;
     const p = [1, u, u * u];
