@@ -1,0 +1,342 @@
+/* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
+// OTOMATİK KOPYA: hoopsight/engine/src/lines.ts @ b951341. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// P8 (brief §4.1): üçlük çizgisi görünüyorsa 2/3 kararı çizgiye göre, kalibrasyonsuz (karar 2026-12-15).
+//
+// Kamera sabit olduğu için yay bir kez aranır: oyuncuların silindiği medyan karede beyaz çizgi pikselleri
+// (yerel sırt: iki yandaki komşudan belirgin parlak, renksiz) -> bağlı bileşenler -> kavisli büyük bileşenlere
+// elips (Halír–Flusser doğrudan elips oturtma). Üçlük yayı: çembere göre çok geniş, düzgün oturan elips.
+// Karar: ayak noktası elipsin dışında -> 3, içinde -> 2; çizgiye bant kadar yakınsa ya da ayak yayın görülen
+// kısmının açısal kapsamı dışındaysa (ör. köşedeki düz bölüm) -> belirsiz (null).
+
+import type { Vec2 } from './types';
+
+type Box = { x1: number; y1: number; x2: number; y2: number };
+
+/** Konik: a x² + b xy + c y² + d x + e y + f = 0 (görüntü pikseli). */
+export type Conic = [number, number, number, number, number, number];
+
+export type ThreeArc = {
+  conic: Conic;
+  /** Elips merkezi (piksel). */
+  center: Vec2;
+  /** Yayın görülen açısal kapsamı: merkez etrafında 36 dilim (10°), görülenler true. */
+  coverage: boolean[];
+  /** Görülen yayın yatay genişliği ve oturma hatası (medyan, piksel). */
+  spanPx: number;
+  fitPx: number;
+  /** Yaya oturan piksel sayısı. */
+  support: number;
+};
+
+export type ArcDetectOptions = {
+  /** Sırt eşiği: komşulardan en az bu kadar parlak (0–255). */
+  ridgeT?: number;
+  /** Renksizlik: max(R,G,B) − min(R,G,B) bunun altında. */
+  maxSat?: number;
+  /** En az bileşen boyu (piksel). */
+  minSize?: number;
+  /** Yay genişliği ≥ bu × çember genişliği (serbest atış yuvarlağını eler). */
+  minSpanRim?: number;
+  /** Elipse medyan uzaklık üst sınırı (piksel). */
+  maxFitPx?: number;
+};
+
+const DEF: Required<ArcDetectOptions> = { ridgeT: 25, maxSat: 60, minSize: 150, minSpanRim: 12, maxFitPx: 1.5 };
+
+// ---------- doğrusal cebir (3x3) ----------
+
+function inv3(m: number[]): number[] | null {
+  const [a, b, c, d, e, f, g, h, i] = m as [number, number, number, number, number, number, number, number, number];
+  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+  const det = a * A + b * B + c * C;
+  if (Math.abs(det) < 1e-18) return null;
+  return [A / det, -(b * i - c * h) / det, (b * f - c * e) / det, B / det, (a * i - c * g) / det, -(a * f - c * d) / det, C / det, -(a * h - b * g) / det, (a * e - b * d) / det];
+}
+
+function mm3(A: number[], B: number[]): number[] {
+  const C: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) C[i * 3 + j]! += A[i * 3 + k]! * B[k * 3 + j]!;
+  return C;
+}
+
+/** 3x3 matrisin gerçel öz değerleri (karakteristik kübik, trigonometrik/Cardano). */
+function eig3(M: number[]): number[] {
+  const [a, b, c, d, e, f, g, h, i] = M as [number, number, number, number, number, number, number, number, number];
+  // λ³ + p2 λ² + p1 λ + p0 = 0
+  const p2 = -(a + e + i);
+  const p1 = a * e + a * i + e * i - b * d - c * g - f * h;
+  const p0 = -(a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g));
+  const q = (3 * p1 - p2 * p2) / 9, r = (9 * p2 * p1 - 27 * p0 - 2 * p2 ** 3) / 54;
+  const disc = q ** 3 + r * r;
+  const shift = -p2 / 3;
+  if (disc > 0) {
+    const s = Math.cbrt(r + Math.sqrt(disc)), t = Math.cbrt(r - Math.sqrt(disc));
+    return [shift + s + t];
+  }
+  const th = Math.acos(Math.max(-1, Math.min(1, r / Math.sqrt(-(q ** 3) || 1e-300))));
+  const m = 2 * Math.sqrt(-q);
+  return [shift + m * Math.cos(th / 3), shift + m * Math.cos((th + 2 * Math.PI) / 3), shift + m * Math.cos((th + 4 * Math.PI) / 3)];
+}
+
+/** (M − λI) v = 0 çözümü: iki satırın çapraz çarpımı. */
+function nullVec(M: number[], l: number): [number, number, number] | null {
+  const r = [[M[0]! - l, M[1]!, M[2]!], [M[3]!, M[4]! - l, M[5]!], [M[6]!, M[7]!, M[8]! - l]] as const;
+  let best: [number, number, number] | null = null, bn = 0;
+  for (const [p, q] of [[0, 1], [0, 2], [1, 2]] as const) {
+    const u = r[p], w = r[q];
+    const v: [number, number, number] = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    const n = Math.hypot(...v);
+    if (n > bn) { bn = n; best = v; }
+  }
+  return best && bn > 0 ? [best[0] / bn, best[1] / bn, best[2] / bn] : null;
+}
+
+/** Halír–Flusser doğrudan elips oturtma (sayısal kararlılık için noktalar merkezlenip ölçeklenir). */
+export function fitEllipse(xs: number[], ys: number[]): Conic | null {
+  const n = xs.length;
+  if (n < 6) return null;
+  let mx = 0, my = 0;
+  for (let k = 0; k < n; k++) { mx += xs[k]!; my += ys[k]!; }
+  mx /= n; my /= n;
+  let sc = 0;
+  for (let k = 0; k < n; k++) sc += Math.hypot(xs[k]! - mx, ys[k]! - my);
+  sc = sc / n || 1;
+  const S1 = [0, 0, 0, 0, 0, 0, 0, 0, 0], S2 = [0, 0, 0, 0, 0, 0, 0, 0, 0], S3 = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (let k = 0; k < n; k++) {
+    const x = (xs[k]! - mx) / sc, y = (ys[k]! - my) / sc;
+    const d1 = [x * x, x * y, y * y], d2 = [x, y, 1];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+      S1[i * 3 + j]! += d1[i]! * d1[j]!;
+      S2[i * 3 + j]! += d1[i]! * d2[j]!;
+      S3[i * 3 + j]! += d2[i]! * d2[j]!;
+    }
+  }
+  const S3i = inv3(S3);
+  if (!S3i) return null;
+  const S2t = [S2[0]!, S2[3]!, S2[6]!, S2[1]!, S2[4]!, S2[7]!, S2[2]!, S2[5]!, S2[8]!];
+  const T = mm3(S3i, S2t).map((v) => -v); // a2 = T a1
+  const Mr = mm3(S2, T).map((v, k) => S1[k]! + v);
+  // C1⁻¹ = [[0,0,1/2],[0,-1,0],[1/2,0,0]]
+  const M = [Mr[6]! / 2, Mr[7]! / 2, Mr[8]! / 2, -Mr[3]!, -Mr[4]!, -Mr[5]!, Mr[0]! / 2, Mr[1]! / 2, Mr[2]! / 2];
+  let a1: [number, number, number] | null = null;
+  for (const l of eig3(M)) {
+    const v = nullVec(M, l);
+    if (v && 4 * v[0] * v[2] - v[1] * v[1] > 0) { a1 = v; break; }
+  }
+  if (!a1) return null;
+  const a2 = [T[0]! * a1[0] + T[1]! * a1[1] + T[2]! * a1[2], T[3]! * a1[0] + T[4]! * a1[1] + T[5]! * a1[2], T[6]! * a1[0] + T[7]! * a1[1] + T[8]! * a1[2]];
+  // Ölçekli koordinatlardan (u=(x−mx)/sc) görüntü koordinatına geri: konik katsayıları açılır.
+  const [A, B, C] = a1, [D, E, F] = a2 as [number, number, number];
+  const s2 = sc * sc;
+  const a = A / s2, b = B / s2, c = C / s2;
+  const d = -2 * a * mx - b * my + D / sc;
+  const e = -2 * c * my - b * mx + E / sc;
+  const f = a * mx * mx + b * mx * my + c * my * my - (D * mx + E * my) / sc + F;
+  const nrm = Math.hypot(a, b, c, d, e, f) || 1;
+  return [a / nrm, b / nrm, c / nrm, d / nrm, e / nrm, f / nrm];
+}
+
+export function conicValue(q: Conic, p: Vec2): number {
+  return q[0] * p.x * p.x + q[1] * p.x * p.y + q[2] * p.y * p.y + q[3] * p.x + q[4] * p.y + q[5];
+}
+
+/** Noktanın koniğe yaklaşık geometrik uzaklığı (piksel): |F| / |∇F|. */
+export function conicDistance(q: Conic, p: Vec2): number {
+  const gx = 2 * q[0] * p.x + q[1] * p.y + q[3], gy = q[1] * p.x + 2 * q[2] * p.y + q[4];
+  return Math.abs(conicValue(q, p)) / (Math.hypot(gx, gy) || 1e-12);
+}
+
+export function conicCenter(q: Conic): Vec2 | null {
+  const det = 4 * q[0] * q[2] - q[1] * q[1];
+  if (Math.abs(det) < 1e-18) return null;
+  return { x: (q[1] * q[4] - 2 * q[2] * q[3]) / det, y: (q[1] * q[3] - 2 * q[0] * q[4]) / det };
+}
+
+/** Koniği ölçekler: (x, y) koordinatları s ile çarpılmış görüntüye taşır (ör. 640 -> 1920: s = 3). */
+export function scaleConic(q: Conic, s: number): Conic {
+  return [q[0] / (s * s), q[1] / (s * s), q[2] / (s * s), q[3] / s, q[4] / s, q[5]];
+}
+
+// ---------- çizgi pikselleri ----------
+
+/** RGB (w*h*3) -> beyaz çizgi maskesi. Yalnız çemberin altındaki satırlar (zemin) taranır. */
+export function lineMask(rgb: Uint8Array, w: number, h: number, yFrom: number, opts: ArcDetectOptions = {}): Uint8Array {
+  const o = { ...DEF, ...opts };
+  const k = Math.max(2, Math.round(w / 160));
+  const L = new Float32Array(w * h);
+  for (let i = 0, p = 0; i < w * h; i++, p += 3) L[i] = (rgb[p]! + rgb[p + 1]! + rgb[p + 2]!) / 3;
+  const m = new Uint8Array(w * h);
+  const dirs: Array<[number, number]> = [[k, 0], [0, k], [k, k], [k, -k]];
+  for (let y = Math.max(k, Math.floor(yFrom)); y < h - k; y++) {
+    for (let x = k; x < w - k; x++) {
+      const i = y * w + x, p = i * 3;
+      const sat = Math.max(rgb[p]!, rgb[p + 1]!, rgb[p + 2]!) - Math.min(rgb[p]!, rgb[p + 1]!, rgb[p + 2]!);
+      if (sat >= o.maxSat) continue;
+      const v = L[i]!;
+      for (const [dx, dy] of dirs) {
+        if (v - L[i + dy * w + dx]! > o.ridgeT && v - L[i - dy * w - dx]! > o.ridgeT) { m[i] = 1; break; }
+      }
+    }
+  }
+  return m;
+}
+
+/** 8-komşulu bağlı bileşenler: her bileşenin piksel koordinatları. */
+function components(m: Uint8Array, w: number, h: number, minSize: number): Array<{ xs: number[]; ys: number[] }> {
+  const seen = new Uint8Array(w * h);
+  const out: Array<{ xs: number[]; ys: number[] }> = [];
+  const stack: number[] = [];
+  for (let s = 0; s < w * h; s++) {
+    if (!m[s] || seen[s]) continue;
+    const xs: number[] = [], ys: number[] = [];
+    stack.push(s); seen[s] = 1;
+    while (stack.length) {
+      const i = stack.pop()!;
+      const x = i % w, y = (i - x) / w;
+      xs.push(x); ys.push(y);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const j = ny * w + nx;
+        if (m[j] && !seen[j]) { seen[j] = 1; stack.push(j); }
+      }
+    }
+    if (xs.length >= minSize) out.push({ xs, ys });
+  }
+  return out;
+}
+
+function median(a: number[]): number {
+  const s = [...a].sort((p, q) => p - q);
+  return s.length ? s[Math.floor(s.length / 2)]! : Infinity;
+}
+
+/** Bileşenin "kalınlığı": PCA küçük öz değerinin karekökü. Düz çizgi ≈ 1, kavisli yay büyük. */
+function thickness(xs: number[], ys: number[]): number {
+  const n = xs.length;
+  let mx = 0, my = 0;
+  for (let k = 0; k < n; k++) { mx += xs[k]!; my += ys[k]!; }
+  mx /= n; my /= n;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (let k = 0; k < n; k++) { const dx = xs[k]! - mx, dy = ys[k]! - my; sxx += dx * dx; syy += dy * dy; sxy += dx * dy; }
+  sxx /= n; syy /= n; sxy /= n;
+  const tr = sxx + syy, det = sxx * syy - sxy * sxy;
+  return Math.sqrt(Math.max(0, tr / 2 - Math.sqrt(Math.max(0, (tr * tr) / 4 - det))));
+}
+
+/** RANSAC: 6'lı rastgele örneklerden elips, en çok pikseli (≤ 1,5 px) tutan; tutulanların genişliği ≥ minSpan. */
+function ransacEllipse(xs: number[], ys: number[], minSpan: number, iters = 400): Conic | null {
+  const n = xs.length;
+  let seed = 12345;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  // Hız için değerlendirme alt örneklemi
+  const step = Math.max(1, Math.floor(n / 1500));
+  let best: Conic | null = null, bestN = 0;
+  for (let it = 0; it < iters; it++) {
+    const sx: number[] = [], sy: number[] = [];
+    for (let k = 0; k < 6; k++) { const i = rnd(); sx.push(xs[i]!); sy.push(ys[i]!); }
+    if (Math.max(...sx) - Math.min(...sx) < minSpan / 3) continue;
+    const q = fitEllipse(sx, sy);
+    if (!q) continue;
+    let cnt = 0, lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < n; i += step) {
+      if (conicDistance(q, { x: xs[i]!, y: ys[i]! }) <= 1.5) { cnt++; if (xs[i]! < lo) lo = xs[i]!; if (xs[i]! > hi) hi = xs[i]!; }
+    }
+    if (cnt > bestN && hi - lo >= minSpan) { bestN = cnt; best = q; }
+  }
+  return best;
+}
+
+function coverageOf(q: Conic, c: Vec2, xs: number[], ys: number[], tol: number): { cov: boolean[]; support: number } {
+  const cnt = new Array<number>(36).fill(0);
+  let support = 0;
+  for (let k = 0; k < xs.length; k++) {
+    const p = { x: xs[k]!, y: ys[k]! };
+    if (conicDistance(q, p) > tol) continue;
+    support++;
+    const a = Math.atan2(p.y - c.y, p.x - c.x);
+    cnt[Math.floor(((a + Math.PI) / (2 * Math.PI)) * 36) % 36]!++;
+  }
+  return { cov: cnt.map((v) => v >= 3), support };
+}
+
+/**
+ * Üçlük yayını arar. `rgb` genellikle küçültülmüş medyan kare (ör. 640x360); `rim` aynı ölçekte.
+ * Bulamazsa (çizgi yok/silik/kısa) null: o zaman 2/3 için pota altı kalibrasyonu gerekir.
+ */
+export function detectThreeArc(rgb: Uint8Array, w: number, h: number, rim: Box, opts: ArcDetectOptions = {}): ThreeArc | null {
+  const o = { ...DEF, ...opts };
+  const mask = lineMask(rgb, w, h, rim.y2, o);
+  const comps = components(mask, w, h, o.minSize);
+  const rimW = rim.x2 - rim.x1;
+  let best: ThreeArc | null = null;
+  for (const cp of comps) {
+    const span = Math.max(...cp.xs) - Math.min(...cp.xs);
+    if (span < o.minSpanRim * rimW || thickness(cp.xs, cp.ys) < 3) continue;
+    // Bileşen başka çizgilerle (dip çizgi, serbest atış yuvarlağı) birleşmiş olabilir: RANSAC ile en çok pikseli
+    // tutan elips, sonra yalnız onun pikselleriyle yeniden oturtma.
+    let q = ransacEllipse(cp.xs, cp.ys, o.minSpanRim * rimW);
+    if (!q) continue;
+    for (let it = 0; it < 2; it++) {
+      const ix: number[] = [], iy: number[] = [];
+      for (let k = 0; k < cp.xs.length; k++) if (conicDistance(q, { x: cp.xs[k]!, y: cp.ys[k]! }) <= 2) { ix.push(cp.xs[k]!); iy.push(cp.ys[k]!); }
+      const q2 = ix.length >= 6 ? fitEllipse(ix, iy) : null;
+      if (!q2) break;
+      q = q2;
+    }
+    const inl = cp.xs.map((x, k) => conicDistance(q!, { x, y: cp.ys[k]! })).filter((d) => d <= 2);
+    const fit = median(inl);
+    const c = conicCenter(q);
+    if (!c || fit > o.maxFitPx) continue;
+    // Çember yayın çevrelediği bölgede olmalı: çemberin x'i elips merkezinin yarı genişliği içinde
+    if (Math.abs((rim.x1 + rim.x2) / 2 - c.x) > span) continue;
+    const { cov, support } = coverageOf(q, c, cp.xs, cp.ys, 2);
+    const ixs = cp.xs.filter((x, k) => conicDistance(q!, { x, y: cp.ys[k]! }) <= 2);
+    const arcSpan = Math.max(...ixs) - Math.min(...ixs);
+    if (arcSpan < o.minSpanRim * rimW || support < o.minSize) continue;
+    if (!best || support > best.support) best = { conic: q, center: c, coverage: cov, spanPx: arcSpan, fitPx: fit, support };
+  }
+  return best;
+}
+
+export type LinePointsDecision = { points: 2 | 3 | null; distancePx: number; reason?: 'band' | 'outside_coverage' };
+
+/** Ayak noktaları (görüntü pikseli, yayla aynı ölçek) -> 2/3. Bant: çizgiye bundan yakınsa belirsiz. */
+export function decidePointsByLine(feetPx: Vec2[], arc: ThreeArc, bandPx: number): LinePointsDecision | null {
+  if (!feetPx.length) return null;
+  const insideSign = Math.sign(conicValue(arc.conic, arc.center)) || 1;
+  // Yayın içine en çok giren (2'ye en yakın) ayak belirleyici: brief §4.1 "ayağın hiçbir kısmı çizginin içinde olmamalı"
+  let worst: { inside: boolean; d: number; p: Vec2 } | null = null;
+  for (const p of feetPx) {
+    const inside = Math.sign(conicValue(arc.conic, p)) === insideSign;
+    const d = conicDistance(arc.conic, p);
+    const sd = inside ? -d : d;
+    if (!worst || sd < (worst.inside ? -worst.d : worst.d)) worst = { inside, d, p };
+  }
+  const w = worst!;
+  const a = Math.atan2(w.p.y - arc.center.y, w.p.x - arc.center.x);
+  const bin = Math.floor(((a + Math.PI) / (2 * Math.PI)) * 36) % 36;
+  const covered = arc.coverage[bin] || arc.coverage[(bin + 1) % 36] || arc.coverage[(bin + 35) % 36];
+  if (!covered) return { points: null, distancePx: w.d, reason: 'outside_coverage' };
+  if (w.d <= bandPx) return { points: null, distancePx: w.d, reason: 'band' };
+  return { points: w.inside ? 2 : 3, distancePx: w.d };
+}
+
+/** Yayın görülen kısmından ekranda çizim için noktalar (merkezden ışın–konik kesişimi, n açı). */
+export function sampleArc(arc: ThreeArc, n = 120): Vec2[] {
+  const q = arc.conic, { x: x0, y: y0 } = arc.center;
+  const out: Vec2[] = [];
+  for (let k = 0; k < n; k++) {
+    const t = -Math.PI + (2 * Math.PI * (k + 0.5)) / n;
+    if (!arc.coverage[Math.floor(((t + Math.PI) / (2 * Math.PI)) * 36) % 36]) continue;
+    const dx = Math.cos(t), dy = Math.sin(t);
+    const A = q[0] * dx * dx + q[1] * dx * dy + q[2] * dy * dy;
+    const B = 2 * q[0] * x0 * dx + q[1] * (x0 * dy + y0 * dx) + 2 * q[2] * y0 * dy + q[3] * dx + q[4] * dy;
+    const C = conicValue(q, arc.center);
+    const D = B * B - 4 * A * C;
+    if (D < 0 || A === 0) continue;
+    const r = (-B + Math.sqrt(D)) / (2 * A);
+    out.push({ x: x0 + r * dx, y: y0 + r * dy });
+  }
+  return out;
+}

@@ -16,7 +16,9 @@
     "radiusM": 6.25,
     "_bandNote": "Belirsizlik bandı = max(minBandM, bandSigmaK × kalibrasyonun o noktadaki mesafe belirsizliği). Bant içi → belirsiz (şut geçersiz, hak harcanmaz).",
     "minBandM": 0.15,
-    "bandSigmaK": 2
+    "bandSigmaK": 2,
+    "lineBandPx": 8,
+    "_lineNote": "Çizgi yolu (yay görünüyorsa, kalibrasyonsuz): ayak noktası çizgiye lineBandPx'ten (1080p piksel) yakınsa belirsiz."
   },
   "positions": {
     "_note": "Brief §4.2. Açılar potadan bakışla: 0° sağ dip çizgi, 180° sol dip çizgi. POTA_ALTI ve SERBEST açı dilimlerinden önce denenir.",

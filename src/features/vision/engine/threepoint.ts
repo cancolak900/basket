@@ -1,13 +1,19 @@
-// OTOMATİK KOPYA: hoopsight/engine/src/threepoint.ts @ 0236c6b. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/threepoint.ts @ b951341. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Brief §4.1: üçlük mü ikilik mi. Bu dosya mesafe yolunu uygular (çizgi görünmüyorsa):
 // iki ayağın potaya en yakın noktası R = threePoint.radiusM'ye göre; bant = max(minBandM, bandSigmaK × σ).
-// Çizgi yolu (çizgi görünüyorsa) P8 çizgi tespiti gelince eklenecek; o zaman method = 'line'.
+// Çizgi yolu (çizgi görünüyorsa, kalibrasyonsuz) lines.ts'de; motor önce onu dener (engine.ts decidePoints).
 
 import { distanceSigmaM, type CourtCalibration } from './calibration';
 import { applyHomography } from './geometry';
 import type { Vec2 } from './types';
 
-export type ThreePointConfig = { radiusM: number; minBandM: number; bandSigmaK: number };
+export type ThreePointConfig = {
+  radiusM: number;
+  minBandM: number;
+  bandSigmaK: number;
+  /** Çizgi kararında bant (1080p piksel; görüntü yüksekliğiyle ölçeklenir). */
+  lineBandPx?: number;
+};
 
 export type PointsDecision = {
   /** 2, 3 ya da null (belirsiz: şut geçersiz, hak harcanmaz). */

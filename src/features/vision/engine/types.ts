@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/types.ts @ 0236c6b. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/types.ts @ b951341. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Brief §9.2–9.3 veri tipleri. Bağımlılıksız; worklet, Node ve web'de aynı.
 
 export type Vec2 = { x: number; y: number };
@@ -38,6 +38,8 @@ export type FrameInput = {
 export type Calibration = {
   /** P4 saha kalibrasyonu (pota altı + ivmeölçer). Varsa 2/3 kararı mesafeyle verilir (§4.1). */
   court?: import('./calibration').CourtCalibration;
+  /** P8 üçlük yayı (görüntü pikseli). Varsa 2/3 kararı önce çizgiye göre, kalibrasyonsuz (§4.1, karar 2026-12-15). */
+  threeArc?: import('./lines').ThreeArc;
   /** 3x3, satır öncelikli, görüntü pikseli -> saha metre. */
   H: number[];
   /** Çember kutusu (görüntü pikseli). */
@@ -64,6 +66,8 @@ export type ShotEvent = {
   ambiguity?: Ambiguity[];
   /** Atış anındaki iki ayak noktası (saha, metre). */
   feet: Vec2[];
+  /** Şutörün ayak noktaları görüntüde (piksel) ve alındıkları an (ms); ekranda gösterim ve doğrulama için. */
+  shooter?: { t: number; feetPx: Vec2[] };
   /** Saha düzleminde 20–40 noktalık top izi + parabol (görüntü düzleminde y = a t² + b t + c). */
   track: { pts: Array<[number, number, number]>; parabola?: [number, number, number] };
 };

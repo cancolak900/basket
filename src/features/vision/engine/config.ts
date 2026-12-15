@@ -1,4 +1,4 @@
-// OTOMATİK KOPYA: hoopsight/engine/src/config.ts @ 0236c6b. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/config.ts @ b951341. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // config/engine.json şeması. Motor dosya okumaz; yapılandırmayı çağıran verir (worklet uyumu).
 
 export type ZoneAngle = { name: string; from: number; to: number };

@@ -7,7 +7,7 @@ import { Camera, useCameraDevice, useCameraPermission } from 'react-native-visio
 import { Text } from '@/components/ui/text';
 import { useLandscape } from '@/features/play/use-orientation';
 import { useDeviceTilt } from '@/features/vision/device-tilt';
-import type { CourtCalibration } from '@/features/vision/engine';
+import { sampleArc, type CourtCalibration } from '@/features/vision/engine';
 import { visionTestEnabled } from '@/features/vision/flags';
 import { frameToScreen, screenToFrame } from '@/features/vision/geometry';
 import { useBasketVision } from '@/features/vision/use-basket-vision';
@@ -15,7 +15,8 @@ import { useCourtCalibration } from '@/features/vision/use-court-calibration';
 
 // Görüntü işleme test ekranı: hoopsight motoru (RF-DETR Nano + TS karar motoru).
 // Tam kare + pota kırpıntısı, çember otomatik bulunur (dokunarak elle de verilebilir), basket/ıska canlı sayılır.
-// "Saha kalibrasyonu": pota altı adımı + ivmeölçer -> 2/3 kararı mesafeyle (brief §4.0–4.1).
+// 2/3 (brief §4.1, karar 2026-12-15): üçlük çizgisi görünüyorsa otomatik bulunur, karar çizgiye göre (kalibrasyonsuz);
+// görünmüyorsa "Saha kalibrasyonu" (pota altı adımı + ivmeölçer) ile mesafeye göre.
 
 // Kütüphanenin anonim indirme sayacını kapat: cihazdan izinsiz istek gitmesin (docs/08).
 setTelemetryEnabled(false);
@@ -94,7 +95,9 @@ export default function DevVision() {
             : v.calib?.court
               ? `Saha: kamera ${ccs.court.pose.heightM.toFixed(2)} m, eğim ${deg(ccs.court.pose.pitchRad)}°${ccs.suspicious ? ` · şüpheli (çember oranı ${ccs.court.rimRangeRatio.toFixed(2)})` : ''}`
               : 'Saha kalibrasyonu düştü (kamera değişti): yeniden yap'
-          : 'Saha kalibre değil (2/3 yok)';
+          : v.threeArc
+            ? 'Üçlük çizgisi bulundu: 2/3 çizgiye göre'
+            : 'Çizgi bulunamadı: 2/3 için saha kalibrasyonu';
 
   return (
     <View style={styles.flex}>
@@ -124,6 +127,16 @@ export default function DevVision() {
             </View>
           );
         })}
+        {v.threeArc
+          ? sampleArc(v.threeArc, 90).map((p, i) => {
+              const s = toScreen({ x1: p.x, y1: p.y, x2: p.x, y2: p.y });
+              return <View key={`a${i}`} style={[styles.arcDot, { left: s.x1 - 2, top: s.y1 - 2 }]} />;
+            })
+          : null}
+        {last?.shooter?.feetPx.map((p, i) => {
+          const s = toScreen({ x1: p.x, y1: p.y, x2: p.x, y2: p.y });
+          return <View key={`f${i}`} style={[styles.foot, { left: s.x1 - 5, top: s.y1 - 5 }]} />;
+        })}
         {v.engineState?.track.map(([, x, y], i, a) => {
           const s = toScreen({ x1: x, y1: y, x2: x, y2: y });
           return <View key={i} style={[styles.dot, { left: s.x1 - 3, top: s.y1 - 3, opacity: (i + 1) / a.length }]} />;
@@ -145,7 +158,9 @@ export default function DevVision() {
         {last ? (
           <Text variant="label/m" style={{ color: last.made ? '#3BE37A' : '#FF5A5A' }}>
             Son: {last.made ? 'BASKET' : 'ISKA'} ({Math.round(last.conf.made * 100)}%)
-            {last.points !== undefined ? ` · ${last.points === null ? '2/3 belirsiz' : `${last.points} sayılık`} (${last.distanceM?.toFixed(1)} m)` : ''}
+            {last.points !== undefined
+              ? ` · ${last.points === null ? '2/3 belirsiz' : `${last.points} sayılık`} (${last.pointsMethod === 'line' ? 'çizgi' : `${last.distanceM?.toFixed(1)} m`})`
+              : ''}
             {last.ambiguity?.length ? ` · ${last.ambiguity.join(', ')}` : ''}
           </Text>
         ) : null}
@@ -194,6 +209,8 @@ const styles = StyleSheet.create({
   box: { position: 'absolute', borderWidth: 2 },
   crop: { position: 'absolute', borderWidth: 1, borderColor: '#FFE14D', borderStyle: 'dashed' },
   dot: { position: 'absolute', width: 6, height: 6, borderRadius: 3, backgroundColor: '#FF5A1F' },
+  arcDot: { position: 'absolute', width: 4, height: 4, borderRadius: 2, backgroundColor: '#FF3B3B' },
+  foot: { position: 'absolute', width: 10, height: 10, borderRadius: 5, backgroundColor: '#00F0FF' },
   hud: { position: 'absolute', top: 12, left: 56, gap: 2, padding: 8, borderRadius: 8, backgroundColor: 'rgba(0,0,0,0.5)' },
   bar: { position: 'absolute', right: 56, bottom: 12, flexDirection: 'row', gap: 8 },
   prompt: { position: 'absolute', alignSelf: 'center', top: '40%', alignItems: 'center', gap: 4, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.65)' },

@@ -1,10 +1,11 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ 0236c6b. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ b951341. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Karar motoru. M0 iskeleti: uçtan uca akış çalışır; P3 (Kalman/parabol), P6 (atış türü) ve
 // P7 (zamansal sınıflandırıcı) M2/M5'te bu iskeletin içine yerleşir.
 
 import type { EngineConfig } from './config';
 import { applyHomography } from './geometry';
+import { decidePointsByLine } from './lines';
 import { decidePointsByDistance } from './threepoint';
 import type { Ambiguity, Calibration, Detection, FrameInput, ShotEvent, ShotType, Vec2 } from './types';
 import { classifyZone } from './zones';
@@ -62,6 +63,7 @@ export class BasketEngine {
   private feetPx: Vec2[] = [];
   /** Şut başladığında bulunan şutör ayak noktaları (görüntü pikseli). */
   private shotFeetPx: Vec2[] = [];
+  private shotFeetT = 0;
   private stats = { shots: 0, ambiguous: 0 };
   status: EngineStatus = 'no_calibration';
 
@@ -168,6 +170,7 @@ export class BasketEngine {
         this.tAbove = f.t;
         this.netMax = 0;
         this.shotFeet = this.feetCourt.slice();
+        this.shotFeetT = f.t;
         this.shotFeetPx = this.feetPx.length ? this.feetPx.slice() : this.shooterFeetFromBoxes();
         this.shotLine = f.lineObservation;
       }
@@ -229,24 +232,43 @@ export class BasketEngine {
       }
     }
     if (!rel) return [];
-    let low = rel.box;
+    let low = rel.box, lowT = rel.t;
     for (const [t, boxes] of this.players) {
       if (t < rel.t - 800 || t > rel.t) continue;
       const w = low.x2 - low.x1;
       for (const b of boxes) {
         const same = Math.abs((b.x1 + b.x2) / 2 - (rel.box.x1 + rel.box.x2) / 2) < 0.6 * w;
-        if (same && b.y2 > low.y2) low = b;
+        if (same && b.y2 > low.y2) { low = b; lowT = t; }
       }
     }
     const w = low.x2 - low.x1;
+    this.shotFeetT = lowT;
     return [{ x: low.x1 + 0.3 * w, y: low.y2 }, { x: low.x2 - 0.3 * w, y: low.y2 }];
+  }
+
+  /**
+   * §4.1 (karar 2026-12-15): yay görünüyorsa çizgiye göre (kalibrasyonsuz). Ayak yayın görülmeyen kısmındaysa
+   * ve pota altı kalibrasyonu varsa mesafeye göre; ikisi de yoksa karar yok.
+   */
+  private decidePoints(tp: NonNullable<EngineConfig['threePoint']>):
+    { points: 2 | 3 | null; method: 'line' | 'distance'; distanceM?: number; bandM?: number } | null {
+    const c = this.calib;
+    if (!c || !this.shotFeetPx.length) return null;
+    if (c.threeArc) {
+      const band = (tp.lineBandPx ?? 8) * (c.imageHeight / 1080);
+      const l = decidePointsByLine(this.shotFeetPx, c.threeArc, band);
+      if (l && (l.reason !== 'outside_coverage' || !c.court)) return { points: l.points, method: 'line' };
+    }
+    if (c.court) {
+      const d = decidePointsByDistance(this.shotFeetPx, c.court, tp);
+      return d ? { points: d.points, method: 'distance', distanceM: d.distanceM, bandM: d.bandM } : null;
+    }
+    return null;
   }
 
   private resolve(t: number, crossedInside: boolean, conf: number, amb: Ambiguity[]): ShotEvent {
     const shotType: ShotType = this.opts.mode === 'free_throw' ? 'free_throw' : 'jump_shot';
-    const pd = this.calib?.court && this.cfg.threePoint && shotType !== 'free_throw'
-      ? decidePointsByDistance(this.shotFeetPx, this.calib.court, this.cfg.threePoint)
-      : null;
+    const pd = shotType === 'free_throw' || !this.cfg.threePoint ? null : this.decidePoints(this.cfg.threePoint);
     const z = classifyZone(this.shotFeet, shotType, this.cfg, this.shotLine);
     // §5: basket kararı belirsizse ıska.
     const made = crossedInside && conf >= this.cfg.made.minConfidence;
@@ -268,9 +290,15 @@ export class BasketEngine {
       // conf.made = basket olma olasılığı (0-1). player: oyuncu kilidi P5'te gelecek.
       conf: { made: crossedInside ? conf : 1 - conf, zone: z.conf, player: 1 },
       line: z.line,
-      ...(pd ? { points: pd.points, pointsMethod: pd.method, distanceM: Math.round(pd.distanceM * 100) / 100, bandM: Math.round(pd.bandM * 100) / 100 } : {}),
+      ...(pd ? {
+        points: pd.points,
+        pointsMethod: pd.method,
+        ...(pd.distanceM !== undefined ? { distanceM: Math.round(pd.distanceM * 100) / 100 } : {}),
+        ...(pd.bandM !== undefined ? { bandM: Math.round(pd.bandM * 100) / 100 } : {}),
+      } : {}),
       ...(ambiguity.length ? { ambiguity } : {}),
       feet: this.shotFeet,
+      ...(this.shotFeetPx.length ? { shooter: { t: this.shotFeetT, feetPx: this.shotFeetPx } } : {}),
       track: { pts, parabola: fitParabola(pts) },
     };
     this.stats.shots++;

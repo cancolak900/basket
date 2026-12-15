@@ -5,7 +5,10 @@ import { useResizer } from 'react-native-vision-camera-resizer';
 import { createSynchronizable, scheduleOnRN } from 'react-native-worklets';
 
 import { cropYuvToRgb, type CropRect } from './crop';
-import { BasketEngine, mergeDetections, planCrops, roiForTier, type Calibration, type CourtCalibration, type Detection, type EngineConfig, type ShotEvent } from './engine';
+import {
+  BasketEngine, detectThreeArc, mergeDetections, planCrops, roiForTier, scaleConic,
+  type Calibration, type CourtCalibration, type Detection, type EngineConfig, type ShotEvent, type ThreeArc,
+} from './engine';
 import engineJson from './engine/engine.json';
 import { MODEL_VERSION, PLACEHOLDER, TIER, useBundledDetectors } from './models';
 
@@ -32,6 +35,11 @@ export type VisionStatus = 'loading' | 'searching' | 'tracking' | 'manual' | 'er
 // Kamera iş parçacığı ile JS arasında paylaşılan durum (state kapanışına güvenmeden)
 const cropSync = createSynchronizable<CropRect | null>(null);
 const ballCropSync = createSynchronizable<CropRect | null>(null);
+/** Üçlük yayı araması için tam kare (640x360 RGB) kopyası istensin mi (P8, brief §4.1). */
+const arcGrab = createSynchronizable(false);
+/** Yay için kaç kare toplanır (medyan oyuncuları siler) ve her kaçıncı tam kare alınır (~0,4 sn aralık). */
+const ARC_FRAMES = 9;
+const ARC_EVERY = 2;
 const fullEveryMs = createSynchronizable(1000 / ROI.fullFrameHzIdle);
 const lastFullAt = createSynchronizable(0);
 // NV21 (V önce) mi: Android'de cihaz sınaması gerekebilir; dev ekranında değiştirilebilir
@@ -56,6 +64,12 @@ export function useBasketVision(
   const [calib, setCalib] = useState<Calibration | null>(null);
   const [crop, setCrop] = useState<CropRect | null>(null);
   const [ballCrop, setBallCrop] = useState<CropRect | null>(null);
+  const [threeArc, setThreeArc] = useState<ThreeArc | null>(null);
+  const calibRef = useRef<Calibration | null>(null);
+  useEffect(() => {
+    calibRef.current = calib;
+  }, [calib]);
+  const arcBuf = useRef<{ frames: Uint8Array[]; seen: number; rim: Calibration['rim'] | null; w: number; h: number }>({ frames: [], seen: 0, rim: null, w: 0, h: 0 });
   const [manual, setManual] = useState(false);
   const [events, setEvents] = useState<ShotEvent[]>([]);
   const engine = useRef<BasketEngine | null>(null);
@@ -87,6 +101,10 @@ export function useBasketVision(
       setManual(isManual);
       const [p] = planCrops({ width: w, height: h }, rim, undefined, ROI);
       applyCrop(p ? { x: p.x, y: p.y, size: Math.min(p.size, MAX_CROP) } : null);
+      // Çember (yeniden) bulundu: üçlük yayı yeniden aranır (kamera değişmiş olabilir)
+      setThreeArc(null);
+      arcBuf.current = { frames: [], seen: 0, rim, w, h };
+      arcGrab.setBlocking(true);
     },
     [applyCrop],
   );
@@ -99,8 +117,47 @@ export function useBasketVision(
     setEvents([]);
     applyCrop(null);
     applyBallCrop(null);
+    setThreeArc(null);
+    arcGrab.setBlocking(false);
     lastFullAt.setBlocking(0);
   }, [applyCrop, applyBallCrop]);
+
+  /**
+   * Üçlük yayı (P8): çember bulununca toplanan küçük karelerin medyanında aranır. Bulunursa 2/3 kararı
+   * kalibrasyonsuz çizgiye göre verilir; bulunmazsa 2/3 için pota altı kalibrasyonu gerekir (karar 2026-12-15).
+   */
+  const collectArcFrame = useCallback((rgb: Uint8Array) => {
+    const a = arcBuf.current;
+    a.seen += 1;
+    if (a.seen % ARC_EVERY) return;
+    a.frames.push(rgb);
+    if (a.frames.length < ARC_FRAMES) return;
+    arcGrab.setBlocking(false);
+    const n = a.frames.length;
+    const med = new Uint8Array(rgb.length);
+    const tmp = new Uint8Array(n);
+    for (let i = 0; i < med.length; i++) {
+      for (let k = 0; k < n; k++) tmp[k] = a.frames[k]![i]!;
+      tmp.sort();
+      med[i] = tmp[n >> 1]!;
+    }
+    a.frames = [];
+    if (!a.rim || !a.w) return;
+    const s = FULL_IN.width / a.w;
+    const sy = FULL_IN.height / a.h;
+    const arc = detectThreeArc(med, FULL_IN.width, FULL_IN.height, { x1: a.rim.x1 * s, y1: a.rim.y1 * sy, x2: a.rim.x2 * s, y2: a.rim.y2 * sy });
+    if (!arc) return;
+    const k = a.w / FULL_IN.width;
+    const full: ThreeArc = { ...arc, conic: scaleConic(arc.conic, k), center: { x: arc.center.x * k, y: arc.center.y * k }, spanPx: arc.spanPx * k };
+    setThreeArc(full);
+    const e = engine.current;
+    const c = calibRef.current;
+    if (e && c) {
+      const next = { ...c, threeArc: full };
+      e.setCalibration({ ...next, rim: e.debugState().rim ?? next.rim });
+      setCalib(next);
+    }
+  }, []);
 
   /** Saha kalibrasyonu (pota altı adımı) bitince: motor 2/3 kararını mesafeyle vermeye başlar (brief §4.1). */
   const setCourt = useCallback((court: CourtCalibration | null) => {
@@ -121,8 +178,9 @@ export function useBasketVision(
 
   // JS tarafı: birleştir, kalibre et, motoru besle
   const handleFrame = useCallback(
-    (f: FrameDets & { cropDets: Detection[]; fullDets: Detection[]; ballDets: Detection[]; cropUsed: CropRect | null }) => {
+    (f: FrameDets & { cropDets: Detection[]; fullDets: Detection[]; ballDets: Detection[]; cropUsed: CropRect | null; arcFrame?: Uint8Array }) => {
       if (!t0.current) t0.current = f.t;
+      if (f.arcFrame) collectArcFrame(f.arcFrame);
       const t = f.t - t0.current;
       const dets = mergeDetections([...f.fullDets, ...f.cropDets, ...f.ballDets], ROI);
       setFrame({ t, w: f.w, h: f.h, dets, ms: f.ms });
@@ -182,7 +240,7 @@ export function useBasketVision(
         stamped.forEach((e) => onShot.current?.(e));
       }
     },
-    [applyCrop, applyBallCrop, manual, reset, startWithRim],
+    [applyCrop, applyBallCrop, collectArcFrame, manual, reset, startWithRim],
   );
 
   const detectFull = fullDet.detectObjectsWorklet;
@@ -242,11 +300,13 @@ export function useBasketVision(
           }
         }
         const fullDets: Detection[] = [];
+        let arcFrame: Uint8Array | undefined;
         if (!c || now - lastFullAt.getDirty() >= fullEveryMs.getDirty()) {
           lastFullAt.setBlocking(now);
           const s1 = Date.now();
           resized = resizer.resize(frame);
           const data = new Uint8Array(resized.getPixelBuffer());
+          if (arcGrab.getDirty()) arcFrame = new Uint8Array(data);
           const raw = detectFull({ data, ...FULL_IN, format: 'rgb', layout: 'hwc' }, { confidenceThreshold: minScore });
           const sx = W / FULL_IN.width;
           const sy = H / FULL_IN.height;
@@ -256,7 +316,7 @@ export function useBasketVision(
           }
           ms.full = Date.now() - s1;
         }
-        scheduleOnRN(handleFrame, { t: now, w: W, h: H, dets: [], fullDets, cropDets, ballDets, cropUsed: c, ms });
+        scheduleOnRN(handleFrame, { t: now, w: W, h: H, dets: [], fullDets, cropDets, ballDets, cropUsed: c, ms, ...(arcFrame ? { arcFrame } : {}) });
       } catch {
         // tek kare hatası hattı durdurmasın
       } finally {
@@ -286,6 +346,7 @@ export function useBasketVision(
     calib,
     crop,
     ballCrop,
+    threeArc,
     events,
     engineState,
     setManualRim,
