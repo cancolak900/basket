@@ -1,4 +1,4 @@
-// OTOMATİK KOPYA: hoopsight/engine/src/threepoint.ts @ 1a1d279. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/threepoint.ts @ 49d5d19. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Brief §4.1: üçlük mü ikilik mi. Bu dosya mesafe yolunu uygular (çizgi görünmüyorsa):
 // iki ayağın potaya en yakın noktası R = threePoint.radiusM'ye göre; bant = max(minBandM, bandSigmaK × σ).
 // Çizgi yolu (çizgi görünüyorsa, kalibrasyonsuz) lines.ts'de; motor önce onu dener (engine.ts decidePoints).

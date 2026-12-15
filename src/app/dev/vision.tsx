@@ -144,9 +144,19 @@ export default function DevVision() {
           const s = toScreen({ x1: p.x, y1: p.y, x2: p.x, y2: p.y });
           return <View key={`f${i}`} style={[styles.foot, { left: s.x1 - 5, top: s.y1 - 5 }]} />;
         })}
-        {v.engineState?.track.map(([, x, y], i, a) => {
-          const s = toScreen({ x1: x, y1: y, x2: x, y2: y });
-          return <View key={i} style={[styles.dot, { left: s.x1 - 3, top: s.y1 - 3, opacity: (i + 1) / a.length }]} />;
+        {/* Top izi (Ball AI tarzı): şut bitince 2,5 sn şutun izi yeşil (basket) / kırmızı (ıska); yoksa canlı iz turuncu.
+            Soluk nokta = kayıp karede parabolle doldurulmuş. */}
+        {(last?.trail?.length && v.frame && v.frame.t - last.t < 2500 ? last.trail : (v.engineState?.trail ?? [])).map((p, i, a) => {
+          const s = toScreen({ x1: p.x, y1: p.y, x2: p.x, y2: p.y });
+          const shot = a === last?.trail;
+          const color = shot ? (last.made ? '#3BE37A' : '#FF5A5A') : '#FF8C1A';
+          const size = shot ? 8 : 6;
+          return (
+            <View
+              key={`t${i}`}
+              style={[styles.dot, { left: s.x1 - size / 2, top: s.y1 - size / 2, width: size, height: size, borderRadius: size / 2, backgroundColor: color, opacity: (p.filled ? 0.45 : 1) * (0.3 + (0.7 * (i + 1)) / a.length) }]}
+            />
+          );
         })}
       </View>
 

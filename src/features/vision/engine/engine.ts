@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ 1a1d279. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ 49d5d19. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Karar motoru. M0 iskeleti: uçtan uca akış çalışır; P3 (Kalman/parabol), P6 (atış türü) ve
 // P7 (zamansal sınıflandırıcı) M2/M5'te bu iskeletin içine yerleşir.
 
@@ -8,6 +8,7 @@ import { applyHomography } from './geometry';
 import { decidePointsByLine } from './lines';
 import { decidePosition } from './positions';
 import { classifyShotType, shotTypeFeatures } from './shottype';
+import { BallTrail, type TrailPoint } from './balltrack';
 import { decidePointsByDistance } from './threepoint';
 import type { Ambiguity, Calibration, Detection, FrameInput, ShotEvent, ShotType, Vec2 } from './types';
 import { classifyZone } from './zones';
@@ -67,6 +68,8 @@ export class BasketEngine {
   private shotFeetPx: Vec2[] = [];
   private shotFeetT = 0;
   private stats = { shots: 0, ambiguous: 0 };
+  /** Çizim için top izi (tahmine en yakın top, boşluklar dolu); basket kararı ayrı izden (track) verilir. */
+  private trail = new BallTrail();
   status: EngineStatus = 'no_calibration';
 
   constructor(cfg: EngineConfig, opts: EngineOptions = {}, calib?: Calibration) {
@@ -82,9 +85,12 @@ export class BasketEngine {
   }
 
   /** Görselleştirme/hata ayıklama için iç durum (uygulama ve replay arayüzü kullanabilir). */
-  debugState(): { phase: RimPhase; rim?: Box; track: Array<[number, number, number, number]>; cooldown: boolean; t?: number } {
+  debugState(): { phase: RimPhase; rim?: Box; track: Array<[number, number, number, number]>; cooldown: boolean; t?: number; trail: TrailPoint[] } {
     const last = this.track[this.track.length - 1];
-    return { phase: this.phase, rim: this.rim, track: this.track, cooldown: (last?.[0] ?? -Infinity) < this.cooldownUntil, t: last?.[0] };
+    return {
+      phase: this.phase, rim: this.rim, track: this.track, cooldown: (last?.[0] ?? -Infinity) < this.cooldownUntil, t: last?.[0],
+      trail: this.trail.points((last?.[0] ?? 0) - 1500),
+    };
   }
 
   /** Bir denemedeki belirsiz şut oranı uyarı eşiğini aştı mı (§5). */
@@ -110,6 +116,7 @@ export class BasketEngine {
     while (this.players.length && this.players[0]![0] < f.t - this.cfg.shot.windowMs) this.players.shift();
     this.trackRim(best(f.detections, classes.rim, minScore.rim));
 
+    this.trail.push(f.t, f.detections);
     const ball = best(f.detections, classes.ball, minScore.ball);
     if (ball) {
       this.track.push([f.t, (ball.x1 + ball.x2) / 2, (ball.y1 + ball.y2) / 2, ball.x2 - ball.x1]);
@@ -299,6 +306,13 @@ export class BasketEngine {
     return null;
   }
 
+  /** Şutun izi: bırakıştan (bulunamazsa çembere çıkıştan 1 sn önce) sonuca kadar, boşluklar dolu. */
+  private shotTrail(t: number): TrailPoint[] {
+    const rel = this.findRelease(Math.min(t, this.lastBallT, this.tAbove));
+    const from = rel ? rel.t : this.tAbove - 1000;
+    return this.trail.points(from).filter((p) => p.t <= t).map((p) => ({ ...p, x: Math.round(p.x), y: Math.round(p.y), w: Math.round(p.w) }));
+  }
+
   /** §4.2: şut konumu, saha kalibrasyonundan (pota altı ya da yay). */
   private position(): Pick<ShotEvent, 'position'> {
     const court = this.calib?.court;
@@ -343,6 +357,7 @@ export class BasketEngine {
       ...(this.shotFeetPx.length ? { shooter: { t: this.shotFeetT, feetPx: this.shotFeetPx } } : {}),
       ...this.position(),
       ...(st.info ? { shotTypeInfo: st.info } : {}),
+      trail: this.shotTrail(t),
       track: { pts, parabola: fitParabola(pts) },
     };
     this.stats.shots++;
@@ -356,5 +371,6 @@ export class BasketEngine {
   private reset(): void {
     this.phase = 'idle';
     this.track = [];
+    this.trail.reset();
   }
 }

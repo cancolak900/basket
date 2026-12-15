@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/stats.ts @ 1a1d279. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/stats.ts @ 49d5d19. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Brief §6: Clopper-Pearson ve saha bazlı küme bootstrap. Bağımlılıksız.
 
 function lgamma(x: number): number {
