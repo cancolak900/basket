@@ -11,7 +11,8 @@ import { MODEL_VERSION, PLACEHOLDER, TIER, useBundledDetectors } from './models'
 
 // Basket görüntü hattı (hoopsight motoru):
 //   kamera karesi ─┬─ tam kare (GPU küçültme 640x360 -> model 384/256), şutta seyrek
-//                  └─ pota kırpıntısı (ham YUV'den native, -> model 384/160), her kare
+//                  ├─ pota kırpıntısı (ham YUV'den native, -> model 384/160), her kare
+//                  └─ top kırpıntısı: top son 0,5 sn içinde görüldüyse ve pota kırpıntısı dışındaysa, tahmini yerinde
 //   -> birleştirme (NMS) -> BasketEngine (durum makinesi) -> ShotEvent
 // Çember otomatik bulunur; 2 sn görünmezse yeniden aranır; ekrana dokunarak elle de verilebilir.
 
@@ -19,13 +20,18 @@ const CFG = engineJson as unknown as EngineConfig;
 const ROI = roiForTier(CFG, TIER);
 const FULL_IN = { width: 640, height: 360 };
 const RIM_LOST_MS = 2000;
+/** Top bu kadar süre görülmezse top kırpıntısı kapanır (tahmin güvenilmez olur). */
+const BALL_HOLD_MS = 500;
+/** Tahmin bir sonraki kareye yapılır (≈ 30 Hz). */
+const BALL_LEAD_MS = 33;
 const MAX_CROP = 512;
 
-export type FrameDets = { t: number; w: number; h: number; dets: Detection[]; ms: { full: number; crop: number; copy: number } };
+export type FrameDets = { t: number; w: number; h: number; dets: Detection[]; ms: { full: number; crop: number; copy: number; ball: number } };
 export type VisionStatus = 'loading' | 'searching' | 'tracking' | 'manual' | 'error';
 
 // Kamera iş parçacığı ile JS arasında paylaşılan durum (state kapanışına güvenmeden)
 const cropSync = createSynchronizable<CropRect | null>(null);
+const ballCropSync = createSynchronizable<CropRect | null>(null);
 const fullEveryMs = createSynchronizable(1000 / ROI.fullFrameHzIdle);
 const lastFullAt = createSynchronizable(0);
 // NV21 (V önce) mi: Android'de cihaz sınaması gerekebilir; dev ekranında değiştirilebilir
@@ -42,6 +48,7 @@ export function useBasketVision(opts: { onShot?: (e: ShotEvent) => void; active?
   const [frame, setFrame] = useState<FrameDets | null>(null);
   const [calib, setCalib] = useState<Calibration | null>(null);
   const [crop, setCrop] = useState<CropRect | null>(null);
+  const [ballCrop, setBallCrop] = useState<CropRect | null>(null);
   const [manual, setManual] = useState(false);
   const [events, setEvents] = useState<ShotEvent[]>([]);
   const engine = useRef<BasketEngine | null>(null);
@@ -56,6 +63,11 @@ export function useBasketVision(opts: { onShot?: (e: ShotEvent) => void; active?
   const applyCrop = useCallback((c: CropRect | null) => {
     cropSync.setBlocking(c);
     setCrop(c);
+  }, []);
+
+  const applyBallCrop = useCallback((c: CropRect | null) => {
+    ballCropSync.setBlocking(c);
+    setBallCrop(c);
   }, []);
 
   const startWithRim = useCallback(
@@ -77,8 +89,9 @@ export function useBasketVision(opts: { onShot?: (e: ShotEvent) => void; active?
     setManual(false);
     setEvents([]);
     applyCrop(null);
+    applyBallCrop(null);
     lastFullAt.setBlocking(0);
-  }, [applyCrop]);
+  }, [applyCrop, applyBallCrop]);
 
   /** Çemberi elle ver (görüntü pikseli, merkez). Genişlik bilinmiyorsa kare genişliğinin %4'ü. */
   const setManualRim = useCallback(
@@ -90,10 +103,10 @@ export function useBasketVision(opts: { onShot?: (e: ShotEvent) => void; active?
 
   // JS tarafı: birleştir, kalibre et, motoru besle
   const handleFrame = useCallback(
-    (f: FrameDets & { cropDets: Detection[]; fullDets: Detection[]; cropUsed: CropRect | null }) => {
+    (f: FrameDets & { cropDets: Detection[]; fullDets: Detection[]; ballDets: Detection[]; cropUsed: CropRect | null }) => {
       if (!t0.current) t0.current = f.t;
       const t = f.t - t0.current;
-      const dets = mergeDetections([...f.fullDets, ...f.cropDets], ROI);
+      const dets = mergeDetections([...f.fullDets, ...f.cropDets, ...f.ballDets], ROI);
       setFrame({ t, w: f.w, h: f.h, dets, ms: f.ms });
 
       const rims = dets.filter((d) => d.cls === 'rim' && d.score >= CFG.detector.minScore.rim);
@@ -126,18 +139,37 @@ export function useBasketVision(opts: { onShot?: (e: ShotEvent) => void; active?
       setEngineState(dbg);
       const phase = dbg.phase;
       fullEveryMs.setBlocking(1000 / (phase === 'idle' ? ROI.fullFrameHzIdle : ROI.fullFrameHzShot));
+
+      // Top kırpıntısı: son iki gözlemden sabit hızla bir sonraki kareye tahmin. Uçuştaki uzak top tam karede
+      // ~6 px'e düşüyor; native kırpıntıda bulunuyor (hoopsight ölçümü: uçuşta %29 -> %71).
+      const tr = dbg.track;
+      const last = tr[tr.length - 1];
+      let bc: CropRect | null = null;
+      if (last && t - last[0] <= BALL_HOLD_MS && dbg.rim) {
+        const prev = tr[tr.length - 2];
+        const dt = prev ? Math.max(last[0] - prev[0], 1) : 1;
+        const vx = prev ? (last[1] - prev[1]) / dt : 0;
+        const vy = prev ? (last[2] - prev[2]) / dt : 0;
+        const ahead = t - last[0] + BALL_LEAD_MS;
+        const center = { x: last[1] + vx * ahead, y: last[2] + vy * ahead };
+        const sigmaPx = Math.max(last[3], Math.hypot(vx, vy) * ahead);
+        const p = planCrops({ width: f.w, height: f.h }, dbg.rim, { center, sigmaPx }, ROI).find((c) => c.reason === 'ball');
+        if (p) bc = { x: p.x, y: p.y, size: Math.min(p.size, MAX_CROP) };
+      }
+      applyBallCrop(bc);
       if (out.length) {
         const stamped = out.map((e) => ({ ...e, modelVersion: MODEL_VERSION }));
         setEvents((ev) => [...ev, ...stamped]);
         stamped.forEach((e) => onShot.current?.(e));
       }
     },
-    [applyCrop, manual, reset, startWithRim],
+    [applyCrop, applyBallCrop, manual, reset, startWithRim],
   );
 
   const detectFull = fullDet.detectObjectsWorklet;
   const detectCrop = cropReady.detectObjectsWorklet;
   const cropBuf = useMemo(() => new Uint8Array(MAX_CROP * MAX_CROP * 3), []);
+  const ballBuf = useMemo(() => new Uint8Array(MAX_CROP * MAX_CROP * 3), []);
   const minScore = Math.min(CFG.detector.minScore.ball, 0.25);
   const border = ROI.borderPx;
   const cropIn = ROI.modelInput;
@@ -156,25 +188,38 @@ export function useBasketVision(opts: { onShot?: (e: ShotEvent) => void; active?
         const W = frame.width;
         const H = frame.height;
         const c = cropSync.getDirty();
-        const ms = { full: 0, crop: 0, copy: 0 };
+        const bcrop = ballCropSync.getDirty();
+        const ms = { full: 0, crop: 0, copy: 0, ball: 0 };
+        // Native kırpıntıyı ham YUV'den alıp modele verir; tespitleri görüntü pikseline taşır
+        const runCrop = (r: CropRect, store: Uint8Array, out: Detection[]): boolean => {
+          const buf = store.subarray(0, r.size * r.size * 3);
+          if (!cropYuvToRgb(frame, r, buf, vuOrder.getDirty())) return false;
+          const raw = detectCrop({ data: buf, width: r.size, height: r.size, format: 'rgb', layout: 'hwc' }, { confidenceThreshold: minScore });
+          const edge = (border * r.size) / cropIn;
+          for (const d of raw) {
+            const b = d.box as unknown as { xmin: number; ymin: number; xmax: number; ymax: number };
+            out.push({
+              cls: String(d.label),
+              score: d.confidence,
+              x1: r.x + b.xmin, y1: r.y + b.ymin, x2: r.x + b.xmax, y2: r.y + b.ymax,
+              truncated: b.xmin <= edge || b.ymin <= edge || b.xmax >= r.size - edge || b.ymax >= r.size - edge,
+            } as Detection);
+          }
+          return true;
+        };
         const cropDets: Detection[] = [];
         if (c) {
           const s0 = Date.now();
-          const buf = cropBuf.subarray(0, c.size * c.size * 3);
-          if (cropYuvToRgb(frame, c, buf, vuOrder.getDirty())) {
-            ms.copy = Date.now() - s0;
-            const raw = detectCrop({ data: buf, width: c.size, height: c.size, format: 'rgb', layout: 'hwc' }, { confidenceThreshold: minScore });
-            const edge = (border * c.size) / cropIn;
-            for (const d of raw) {
-              const b = d.box as unknown as { xmin: number; ymin: number; xmax: number; ymax: number };
-              cropDets.push({
-                cls: String(d.label),
-                score: d.confidence,
-                x1: c.x + b.xmin, y1: c.y + b.ymin, x2: c.x + b.xmax, y2: c.y + b.ymax,
-                truncated: b.xmin <= edge || b.ymin <= edge || b.xmax >= c.size - edge || b.ymax >= c.size - edge,
-              } as Detection);
-            }
-            ms.crop = Date.now() - s0 - ms.copy;
+          if (runCrop(c, cropBuf, cropDets)) ms.crop = Date.now() - s0;
+        }
+        // Top kırpıntısından yalnız top alınır (pota kırpıntısının kaydırılması bundan etkilenmesin)
+        const ballDets: Detection[] = [];
+        if (bcrop) {
+          const s2 = Date.now();
+          const tmp: Detection[] = [];
+          if (runCrop(bcrop, ballBuf, tmp)) {
+            for (const d of tmp) if (d.cls === 'ball') ballDets.push(d);
+            ms.ball = Date.now() - s2;
           }
         }
         const fullDets: Detection[] = [];
@@ -192,7 +237,7 @@ export function useBasketVision(opts: { onShot?: (e: ShotEvent) => void; active?
           }
           ms.full = Date.now() - s1;
         }
-        scheduleOnRN(handleFrame, { t: now, w: W, h: H, dets: [], fullDets, cropDets, cropUsed: c, ms });
+        scheduleOnRN(handleFrame, { t: now, w: W, h: H, dets: [], fullDets, cropDets, ballDets, cropUsed: c, ms });
       } catch {
         // tek kare hatası hattı durdurmasın
       } finally {
@@ -221,6 +266,7 @@ export function useBasketVision(opts: { onShot?: (e: ShotEvent) => void; active?
     frame,
     calib,
     crop,
+    ballCrop,
     events,
     engineState,
     setManualRim,
