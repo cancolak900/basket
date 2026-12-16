@@ -11,6 +11,7 @@ import { sampleArc, type CourtCalibration, type FormErrorId, type PositionCode, 
 import { visionTestEnabled } from '@/features/vision/flags';
 import { frameToScreen, screenToFrame } from '@/features/vision/geometry';
 import { useBasketVision } from '@/features/vision/use-basket-vision';
+import { ReleaseGauge, SessionStats, ShotMap, VisionOverlay } from '@/features/vision/vision-overlay';
 import { useCourtCalibration } from '@/features/vision/use-court-calibration';
 
 // Görüntü işleme test ekranı: hoopsight motoru (RF-DETR Nano + TS karar motoru).
@@ -22,8 +23,6 @@ import { useCourtCalibration } from '@/features/vision/use-court-calibration';
 setTelemetryEnabled(false);
 
 const SHOT_TYPE_TR: Partial<Record<ShotType, string>> = { layup: 'turnike', dunk: 'smaç', free_throw: 'serbest atış', tip_in: 'dokundurma' };
-/** COCO iskeleti (kollar, gövde, bacaklar, burun–omuz). */
-const SKELETON: [number, number][] = [[5, 7], [7, 9], [6, 8], [8, 10], [5, 6], [5, 11], [6, 12], [11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [0, 5], [0, 6]];
 const POSITION_TR: Record<PositionCode, string> = {
   POTA_ALTI: 'pota altı', SERBEST: 'serbest atış', SAG_KOSE: 'sağ köşe', SAG_FORVET: 'sağ forvet', TEPE: 'tepe', SOL_FORVET: 'sol forvet', SOL_KOSE: 'sol köşe',
 };
@@ -44,6 +43,7 @@ export default function DevVision() {
     setCourtRef.current = v.setCourt;
   }, [v.setCourt]);
   const [vu, setVu] = useState(false);
+  const [debug, setDebug] = useState(false);
   const [fps, setFps] = useState(0);
   const counter = useRef({ n: 0, since: 0 });
 
@@ -121,13 +121,13 @@ export default function DevVision() {
       />
 
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        {v.crop
+        {debug && v.crop
           ? (() => {
               const s = toScreen({ x1: v.crop.x, y1: v.crop.y, x2: v.crop.x + v.crop.size, y2: v.crop.y + v.crop.size });
               return <View style={[styles.crop, { left: s.x1, top: s.y1, width: s.x2 - s.x1, height: s.y2 - s.y1 }]} />;
             })()
           : null}
-        {v.frame?.dets.map((d, i) => {
+        {(debug ? (v.frame?.dets ?? []) : []).map((d, i) => {
           const s = toScreen(d);
           return (
             <View key={i} style={[styles.box, { left: s.x1, top: s.y1, width: s.x2 - s.x1, height: s.y2 - s.y1, borderColor: COLORS[d.cls] ?? '#888' }]}>
@@ -137,54 +137,38 @@ export default function DevVision() {
             </View>
           );
         })}
-        {v.threeArc
+        {v.threeArc && (debug || !v.events.length)
           ? sampleArc(v.threeArc, 90).map((p, i) => {
               const s = toScreen({ x1: p.x, y1: p.y, x2: p.x, y2: p.y });
               return <View key={`a${i}`} style={[styles.arcDot, { left: s.x1 - 2, top: s.y1 - 2 }]} />;
             })
           : null}
-        {/* Poz (RTMPose-t): şutörün iskeleti; Ball AI gibi sarı eklem noktaları */}
-        {v.frame?.poses.flatMap((p, pi) => [
-          ...SKELETON.filter(([a, b]) => p.kps[a]![2] >= 0.3 && p.kps[b]![2] >= 0.3).map(([a, b], i) => {
-            const s1 = toScreen({ x1: p.kps[a]![0], y1: p.kps[a]![1], x2: p.kps[a]![0], y2: p.kps[a]![1] });
-            const s2 = toScreen({ x1: p.kps[b]![0], y1: p.kps[b]![1], x2: p.kps[b]![0], y2: p.kps[b]![1] });
-            const len = Math.hypot(s2.x1 - s1.x1, s2.y1 - s1.y1);
-            const ang = (Math.atan2(s2.y1 - s1.y1, s2.x1 - s1.x1) * 180) / Math.PI;
-            return (
-              <View
-                key={`b${pi}-${i}`}
-                style={[styles.bone, { left: (s1.x1 + s2.x1) / 2 - len / 2, top: (s1.y1 + s2.y1) / 2 - 1, width: len, transform: [{ rotate: `${ang}deg` }] }]}
-              />
-            );
-          }),
-          ...p.kps.map(([x, y, c], i) => {
-            if (c < 0.3 || (i > 0 && i < 5)) return null;
-            const s = toScreen({ x1: x, y1: y, x2: x, y2: y });
-            return <View key={`k${pi}-${i}`} style={[styles.joint, { left: s.x1 - 4, top: s.y1 - 4 }]} />;
-          }),
-        ])}
-        {last?.shooter?.feetPx.map((p, i) => {
-          const s = toScreen({ x1: p.x, y1: p.y, x2: p.x, y2: p.y });
-          return <View key={`f${i}`} style={[styles.foot, { left: s.x1 - 5, top: s.y1 - 5 }]} />;
-        })}
-        {/* Top izi (Ball AI tarzı): şut bitince 2,5 sn şutun izi yeşil (basket) / kırmızı (ıska); yoksa canlı iz turuncu.
-            Soluk nokta = kayıp karede parabolle doldurulmuş. */}
-        {(last?.trail?.length && v.frame && v.frame.t - last.t < 2500 ? last.trail : (v.engineState?.trail ?? [])).map((p, i, a) => {
-          const s = toScreen({ x1: p.x, y1: p.y, x2: p.x, y2: p.y });
-          const shot = a === last?.trail;
-          const color = shot ? (last.made ? '#3BE37A' : '#FF5A5A') : '#FF8C1A';
-          const size = shot ? 8 : 6;
-          return (
-            <View
-              key={`t${i}`}
-              style={[styles.dot, { left: s.x1 - size / 2, top: s.y1 - size / 2, width: size, height: size, borderRadius: size / 2, backgroundColor: color, opacity: (p.filled ? 0.45 : 1) * (0.3 + (0.7 * (i + 1)) / a.length) }]}
-            />
-          );
-        })}
+        {debug
+          ? last?.shooter?.feetPx.map((p, i) => {
+              const s = toScreen({ x1: p.x, y1: p.y, x2: p.x, y2: p.y });
+              return <View key={`f${i}`} style={[styles.foot, { left: s.x1 - 5, top: s.y1 - 5 }]} />;
+            })
+          : null}
+      </View>
+
+      {/* Ball AI tarzı canlı çizim: top izi, iskelet, çember, bırakış açısı, şut kartı (oyun ekranıyla aynı bileşen) */}
+      <VisionOverlay frame={v.frame} liveTrail={v.engineState?.trail} rim={v.engineState?.rim ?? v.calib?.rim} last={last} viewW={vw} viewH={vh} />
+
+      <View style={styles.gaugeBox} pointerEvents="none">
+        <ReleaseGauge ev={last} now={v.frame?.t ?? 0} />
+      </View>
+
+      <View style={styles.statsBox} pointerEvents="none">
+        <SessionStats events={v.events} />
+        {v.events.some((e) => e.position) ? <ShotMap events={v.events} /> : null}
       </View>
 
       <View style={styles.hud} pointerEvents="box-none">
-        <Text variant="label/m" style={styles.white}>{st}</Text>
+        <View style={styles.statusRow}>
+          <View style={[styles.statusDot, { backgroundColor: v.status === 'tracking' || v.status === 'manual' ? '#C6FF3D' : v.status === 'error' ? '#FF5A1F' : '#94A3B8' }]} />
+          <Text variant="label/m" style={styles.white}>{st}</Text>
+        </View>
+        {debug ? (<>
         <Text variant="label/s" style={styles.white}>
           {v.modelVersion} · {fps} kare/sn · tam {ms?.full ?? 0} ms · kırpıntı {ms?.crop ?? 0} ms · kopya {ms?.copy ?? 0} ms · poz {ms?.pose ?? 0} ms
         </Text>
@@ -192,7 +176,7 @@ export default function DevVision() {
         <Text variant="label/s" style={styles.white}>
           {calibText} · telefon eğimi {tilt ? `${deg(tilt.pitchRad)}° / yatırma ${deg(tilt.rollRad)}°` : 'yok'}
         </Text>
-        <Text variant="hud/label" style={styles.white}>
+        <Text variant="label/m" style={styles.white}>
           Basket {made} · Iska {v.events.length - made}
         </Text>
         {last ? (
@@ -220,6 +204,7 @@ export default function DevVision() {
             {last.formInfo ? ` (diz ${last.formInfo.kneeDeg ?? '?'}°, dirsek ${last.formInfo.elbowDeg ?? '?'}°, ${last.formInfo.frames} poz)` : ''}
           </Text>
         ) : null}
+        </>) : null}
       </View>
 
       {ccs.step === 'under' ? (
@@ -237,6 +222,7 @@ export default function DevVision() {
           onPress={() => (ccs.step === 'under' ? cc.cancel() : v.calib ? cc.start() : undefined)}
         />
         <Btn label="Sıfırla" onPress={v.reset} />
+        <Btn label={debug ? 'Ayrıntı: açık' : 'Ayrıntı'} onPress={() => setDebug(!debug)} />
         <Btn
           label={vu ? 'Renk: VU' : 'Renk: UV'}
           onPress={() => {
@@ -264,13 +250,14 @@ const styles = StyleSheet.create({
   white: { color: '#FFFFFF' },
   box: { position: 'absolute', borderWidth: 2 },
   crop: { position: 'absolute', borderWidth: 1, borderColor: '#FFE14D', borderStyle: 'dashed' },
-  dot: { position: 'absolute', width: 6, height: 6, borderRadius: 3, backgroundColor: '#FF5A1F' },
-  bone: { position: 'absolute', height: 2, backgroundColor: 'rgba(255,255,255,0.75)' },
-  joint: { position: 'absolute', width: 8, height: 8, borderRadius: 4, backgroundColor: '#FFD400' },
   arcDot: { position: 'absolute', width: 4, height: 4, borderRadius: 2, backgroundColor: '#FF3B3B' },
   foot: { position: 'absolute', width: 10, height: 10, borderRadius: 5, backgroundColor: '#00F0FF' },
-  hud: { position: 'absolute', top: 12, left: 56, gap: 2, padding: 8, borderRadius: 8, backgroundColor: 'rgba(0,0,0,0.5)' },
+  hud: { position: 'absolute', top: 12, left: 56, maxWidth: '62%', gap: 2, padding: 8, borderRadius: 12, backgroundColor: 'rgba(11,11,15,0.72)' },
+  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  statusDot: { width: 8, height: 8, borderRadius: 4 },
+  gaugeBox: { position: 'absolute', left: 56, bottom: 12 },
+  statsBox: { position: 'absolute', top: 12, right: 56, alignItems: 'flex-end', gap: 8 },
   bar: { position: 'absolute', right: 56, bottom: 12, flexDirection: 'row', gap: 8 },
   prompt: { position: 'absolute', alignSelf: 'center', top: '40%', alignItems: 'center', gap: 4, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.65)' },
-  btn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: 'rgba(0,0,0,0.6)' },
+  btn: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999, backgroundColor: 'rgba(11,11,15,0.72)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)' },
 });

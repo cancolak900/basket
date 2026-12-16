@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { setTelemetryEnabled } from 'react-native-executorch';
 import { Camera, useCameraDevice, useCameraPermission } from 'react-native-vision-camera';
 
@@ -7,6 +7,7 @@ import { Text } from '@/components/ui/text';
 
 import type { ShotEvent } from './engine';
 import { useBasketVision } from './use-basket-vision';
+import { VisionOverlay } from './vision-overlay';
 
 // Oyun ekranının gerçek kamera katmanı (deneysel, visionTestEnabled): CameraScene yer tutucusunun yerine geçer.
 // Şutları hoopsight motoru sayar ve onShot ile oyun motoruna verir. Bölge kararı saha kalibrasyonu gelene kadar
@@ -18,6 +19,7 @@ export function VisionCameraLayer({ onShot }: { onShot: (e: ShotEvent) => void }
   const { hasPermission, requestPermission } = useCameraPermission();
   const device = useCameraDevice('back');
   const v = useBasketVision({ onShot });
+  const { width, height } = useWindowDimensions();
 
   useEffect(() => {
     if (!hasPermission) void requestPermission();
@@ -41,6 +43,17 @@ export function VisionCameraLayer({ onShot }: { onShot: (e: ShotEvent) => void }
       ) : (
         <View style={[StyleSheet.absoluteFill, styles.black]} />
       )}
+      {v.status === 'tracking' || v.status === 'manual' ? (
+        <VisionOverlay
+          frame={v.frame}
+          liveTrail={v.engineState?.trail}
+          rim={v.engineState?.rim ?? v.calib?.rim}
+          last={v.events[v.events.length - 1]}
+          viewW={width}
+          viewH={height}
+          showResult={false}
+        />
+      ) : null}
       {msg ? (
         <View style={styles.pill}>
           <Text variant="label/m" style={styles.white}>
