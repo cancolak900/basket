@@ -76,6 +76,9 @@ const lastFullAt = createSynchronizable(0);
  */
 const shooterSync = createSynchronizable<{ box: Detection; at: number } | null>(null);
 const lastPoseAt = createSynchronizable(0);
+/** Top şutörün yanında en son ne zaman görüldü: kamera arkadayken top göğüste gövdenin arkasında kalır (toplama anı). */
+const ballNearAt = createSynchronizable(0);
+const BALL_NEAR_HOLD_MS = 1500;
 const POSE_HOLD_MS = 700;
 const POSE_EVERY_MS = 66;
 // NV21 (V önce) mi: Android'de cihaz sınaması gerekebilir; dev ekranında değiştirilebilir
@@ -139,7 +142,9 @@ export function useBasketVision(
   const startWithRim = useCallback(
     (rim: Calibration['rim'], w: number, h: number, isManual: boolean) => {
       const c: Calibration = { H: [1, 0, 0, 0, 1, 0, 0, 0, 1], rim, imageWidth: w, imageHeight: h };
-      engine.current = new BasketEngine(CFG, {}, c);
+      // Odak (piksel): bırakma açısında mesafe için (35 mm eşdeğeri, uzun kenar 36 mm karşılığı)
+      const f35 = cameraRef.current?.focal35;
+      engine.current = new BasketEngine(CFG, f35 ? { focalPx: (f35 / 36) * Math.max(w, h) } : {}, c);
       setCalib(c);
       setManual(isManual);
       const [p] = planCrops({ width: w, height: h }, rim, undefined, ROI);
@@ -374,11 +379,16 @@ export function useBasketVision(
         const poses: Pose[] = [];
         if (pose) {
           let target: Detection | undefined;
-          if (fullDets.length) target = pickShooter([...fullDets, ...ballDets], minPlayer);
+          if (fullDets.length) {
+            target = pickShooter([...fullDets, ...ballDets], minPlayer);
+            if (target && ballNearBox([...fullDets, ...cropDets, ...ballDets], target)) ballNearAt.setBlocking(now);
+          }
           else {
             const sh = shooterSync.getDirty();
-            if (sh && now - sh.at <= POSE_HOLD_MS && now - lastPoseAt.getDirty() >= POSE_EVERY_MS
-              && ballNearBox([...cropDets, ...ballDets], sh.box)) target = sh.box;
+            if (sh && now - sh.at <= POSE_HOLD_MS && now - lastPoseAt.getDirty() >= POSE_EVERY_MS) {
+              if (ballNearBox([...cropDets, ...ballDets], sh.box)) ballNearAt.setBlocking(now);
+              if (now - ballNearAt.getDirty() <= BALL_NEAR_HOLD_MS) target = sh.box;
+            }
           }
           if (target) {
             const s3 = Date.now();

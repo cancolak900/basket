@@ -1,4 +1,4 @@
-// OTOMATİK KOPYA: hoopsight/engine/src/positions.ts @ e4a6902. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/positions.ts @ 0dcc603. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Brief §4.2: şutun atıldığı konum. Saha koordinatından (metre; orijin = çember izdüşümü, +y sahaya doğru,
 // +x potaya bakan oyuncunun sağı) yedi konum: pota altı, serbest atış ve beş açı dilimi.
 // Saha koordinatı kalibrasyondan gelir: pota altı adımı ya da üçlük yayı (calibrateFromArc).

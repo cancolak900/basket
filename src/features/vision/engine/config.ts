@@ -1,4 +1,4 @@
-// OTOMATİK KOPYA: hoopsight/engine/src/config.ts @ e4a6902. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/config.ts @ 0dcc603. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // config/engine.json şeması. Motor dosya okumaz; yapılandırmayı çağıran verir (worklet uyumu).
 
 export type ZoneAngle = { name: string; from: number; to: number };
@@ -34,6 +34,8 @@ export type EngineConfig = {
   shotType?: import('./shottype').ShotTypeConfig;
   /** Brief §4.4 form hatası eşikleri (yoksa DEFAULT_FORM). */
   form?: import('./form').FormConfig;
+  /** Bırakma ölçüleri (fizik sabitleri ve aralıklar). */
+  release?: Partial<import('./release').ReleaseConfig>;
   roi: RoiSettings & { tiers?: Record<string, Partial<RoiTier>> };
   detector: { classes: { ball: string; rim: string; player: string }; minScore: { ball: number; rim: number; player: number } };
 };

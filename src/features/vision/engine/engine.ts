@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ e4a6902. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ 0dcc603. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Karar motoru. M0 iskeleti: uçtan uca akış çalışır; P3 (Kalman/parabol), P6 (atış türü) ve
 // P7 (zamansal sınıflandırıcı) M2/M5'te bu iskeletin içine yerleşir.
 
@@ -10,6 +10,7 @@ import { decidePosition } from './positions';
 import { classifyShotType, shotTypeFeatures } from './shottype';
 import { BallTrail, type TrailPoint } from './balltrack';
 import { analyzeForm, DEFAULT_FORM, type PoseFrame } from './form';
+import { DEFAULT_RELEASE, releaseMetrics } from './release';
 import { decidePointsByDistance } from './threepoint';
 import type { Ambiguity, Calibration, Detection, FrameInput, Pose, ShotEvent, ShotType, Vec2 } from './types';
 import { classifyZone } from './zones';
@@ -17,7 +18,12 @@ import { classifyZone } from './zones';
 type Box = { x1: number; y1: number; x2: number; y2: number };
 type RimPhase = 'idle' | 'above';
 export type EngineStatus = 'ok' | 'paused_camera_moved' | 'no_calibration';
-export type EngineOptions = { mode?: 'normal' | 'free_throw'; allowedZones?: string[] };
+export type EngineOptions = {
+  mode?: 'normal' | 'free_throw';
+  allowedZones?: string[];
+  /** Kameranın odak uzaklığı (görüntü pikseli); bırakma açısında mesafe için. Yoksa 26 mm eşdeğeri varsayılır. */
+  focalPx?: number;
+};
 
 function best(dets: Detection[], cls: string, minScore: number): Detection | undefined {
   let b: Detection | undefined;
@@ -70,7 +76,7 @@ export class BasketEngine {
   private shotFeetT = 0;
   private stats = { shots: 0, ambiguous: 0 };
   /** Çizim için top izi (tahmine en yakın top, boşluklar dolu); basket kararı ayrı izden (track) verilir. */
-  private trail = new BallTrail();
+  private trail = new BallTrail({ keepMs: 6000 }); // bırakma süresi için bırakıştan 2 sn öncesi de gerekir
   /** Poz geçmişi (varsa): şutörün ayakları ayak bileklerinden. */
   private poses: Array<[number, Pose[]]> = [];
   status: EngineStatus = 'no_calibration';
@@ -333,17 +339,13 @@ export class BasketEngine {
   }
 
   /**
-   * §4.4 şut formu hataları (yalnız sıçrayarak atış ve serbest atış). Şutör: bırakıştaki oyuncu kutusuyla eşleşen poz,
-   * oradan zamanda geri/ileri en yakın kutu merkeziyle zincirlenir.
+   * Şutörün pozları [tRel − beforeMs, tRel + afterMs]: bırakıştaki oyuncu kutusuyla eşleşen poz, oradan zamanda
+   * geri/ileri en yakın kutu merkeziyle zincirlenir.
    */
-  private form(t: number, shotType: ShotType): Pick<ShotEvent, 'form' | 'formInfo'> {
-    if ((shotType !== 'jump_shot' && shotType !== 'free_throw') || !this.poses.length) return {};
-    const rel = this.findRelease(Math.min(t, this.lastBallT, this.tAbove));
-    if (!rel) return {};
-    const cfg = { ...DEFAULT_FORM, ...this.cfg.form };
+  private shooterPoses(rel: { t: number; box: Box }, beforeMs: number, afterMs: number): PoseFrame[] {
     const cx = (b: Box) => (b.x1 + b.x2) / 2, cy = (b: Box) => (b.y1 + b.y2) / 2;
-    const span = this.poses.filter(([pt]) => pt >= rel.t - cfg.windowMs - 100 && pt <= rel.t + cfg.releaseMaxGapMs);
-    if (!span.length) return {};
+    const span = this.poses.filter(([pt]) => pt >= rel.t - beforeMs && pt <= rel.t + afterMs);
+    if (!span.length) return [];
     // Başlangıç: bırakışa en yakın karede bırakış kutusuna en yakın poz
     let i0 = 0;
     for (let i = 1; i < span.length; i++) if (Math.abs(span[i]![0] - rel.t) < Math.abs(span[i0]![0] - rel.t)) i0 = i;
@@ -357,7 +359,7 @@ export class BasketEngine {
       return b && bd <= 0.6 * Math.max(w, ref.x2 - ref.x1) ? b : undefined;
     };
     const first = pick(span[i0]![1], rel.box);
-    if (!first) return {};
+    if (!first) return [];
     const chain: PoseFrame[] = [{ t: span[i0]![0], kps: first.kps }];
     for (const dir of [-1, 1]) {
       let ref = first.box;
@@ -368,10 +370,49 @@ export class BasketEngine {
         chain.push({ t: span[i]![0], kps: p.kps });
       }
     }
-    chain.sort((a, b) => a.t - b.t);
+    return chain.sort((a, b) => a.t - b.t);
+  }
+
+  /** §4.4 şut formu hataları (yalnız sıçrayarak atış ve serbest atış). */
+  private form(t: number, shotType: ShotType): Pick<ShotEvent, 'form' | 'formInfo'> {
+    if ((shotType !== 'jump_shot' && shotType !== 'free_throw') || !this.poses.length) return {};
+    const rel = this.findRelease(Math.min(t, this.lastBallT, this.tAbove));
+    if (!rel) return {};
+    const cfg = { ...DEFAULT_FORM, ...this.cfg.form };
+    const chain = this.shooterPoses(rel, cfg.windowMs + 100, cfg.releaseMaxGapMs);
+    if (!chain.length) return {};
     const r = analyzeForm(chain, { t: rel.t, x: rel.x, y: rel.y, w: rel.w }, cfg);
     if (r.info.frames < cfg.minFrames) return {};
     return { form: r.errors, formInfo: r.info };
+  }
+
+  /** Bırakma açısı, hızı, yüksekliği ve süresi (yalnız sıçrayarak atış ve serbest atış). */
+  private releaseInfo(t: number, shotType: ShotType): Pick<ShotEvent, 'release'> {
+    if ((shotType !== 'jump_shot' && shotType !== 'free_throw') || !this.rim || !this.calib) return {};
+    const rel = this.findRelease(Math.min(t, this.lastBallT, this.tAbove));
+    if (!rel) return {};
+    const court = this.calib.court;
+    const rc = { ...DEFAULT_RELEASE, ...this.cfg.release };
+    let distanceM = court && this.shotFeetPx.length
+      ? Math.min(...this.shotFeetPx.map((p) => { const g = applyHomography(court.H, p); return Math.hypot(g.x, g.y); }))
+      : undefined;
+    let distanceSource: 'court' | 'free_throw_line' | undefined = distanceM !== undefined ? 'court' : undefined;
+    if (distanceM === undefined && this.opts.mode === 'free_throw') { distanceM = rc.freeThrowDistM; distanceSource = 'free_throw_line'; }
+    // Bilek yüksekliği (iki bileğin görüneninin ortalaması); dip toleransı gövde boyunun %15'i
+    const wrists: { t: number; y: number }[] = [];
+    const torso: number[] = [];
+    for (const p of this.shooterPoses(rel, rc.gatherMaxMs + 100, 0)) {
+      const ws = [p.kps[9], p.kps[10]].filter((k): k is [number, number, number] => !!k && k[2] >= 0.3);
+      if (ws.length) wrists.push({ t: p.t, y: ws.reduce((a, k) => a + k[1], 0) / ws.length });
+      const sh = p.kps[6], hp = p.kps[12];
+      if (sh && hp && sh[2] >= 0.3 && hp[2] >= 0.3) torso.push(Math.abs(hp[1] - sh[1]));
+    }
+    torso.sort((a, b) => a - b);
+    const wristTolPx = torso.length ? 0.15 * torso[Math.floor(torso.length / 2)]! : undefined;
+    const r = releaseMetrics(this.trail.points(rel.t - 2500), rel, this.rim, this.shotFeetPx,
+      { distanceM, distanceSource, focalPx: this.opts.focalPx, imageW: this.calib.imageWidth, imageH: this.calib.imageHeight,
+        ...(wrists.length && wristTolPx ? { wrists, wristTolPx } : {}) }, rc);
+    return Object.keys(r).length ? { release: r } : {};
   }
 
   /** Şutun izi: bırakıştan (bulunamazsa çembere çıkıştan 1 sn önce) sonuca kadar, boşluklar dolu. */
@@ -426,6 +467,7 @@ export class BasketEngine {
       ...this.position(),
       ...(st.info ? { shotTypeInfo: st.info } : {}),
       ...this.form(t, shotType),
+      ...this.releaseInfo(t, shotType),
       trail: this.shotTrail(t),
       track: { pts, parabola: fitParabola(pts) },
     };

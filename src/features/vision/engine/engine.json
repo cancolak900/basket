@@ -86,6 +86,16 @@
     "releaseMaxGapMs": 80,
     "_twoHandNote": "İki elle itme: arkadan bakışta yatay simetriyle (iki bilek topun iki yanında eşit uzakta). Yalnız tek elle atan şutörlerde yanlış alarm ölçüldü; pozitif örnekle doğrulanmadı."
   },
+  "release": {
+    "_note": "Bırakma açısı/hızı/yüksekliği ve bırakma süresi (release.ts). Açı fizikten: uçuş süresi (bırakış → halka hizası), bırakış yüksekliği (top ölçeğiyle) ve mesafe (saha kalibrasyonu, serbest atış çizgisi ya da çember/top boyutu + odak). Fizik tepe / görüntü tepe oranı aralık dışındaysa açı verilmez.",
+    "minReleaseHeightM": 1.5,
+    "maxReleaseHeightM": 3.6,
+    "minApexRatio": 0.85,
+    "maxApexRatio": 1.15,
+    "gatherMaxMs": 2000,
+    "freeThrowDistM": 4.35,
+    "defaultFocal35": 26
+  },
   "calibration": {
     "_note": "Brief §4.0. Telefon bu yükseklikten alçaksa 2/3 ve konum kapanır.",
     "minCameraHeightM": 1.0,

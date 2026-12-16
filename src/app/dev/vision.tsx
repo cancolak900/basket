@@ -206,6 +206,14 @@ export default function DevVision() {
             {last.ambiguity?.length ? ` · ${last.ambiguity.join(', ')}` : ''}
           </Text>
         ) : null}
+        {last?.release && (last.release.angleDeg != null || last.release.releaseMs != null) ? (
+          <Text variant="label/m" style={styles.white}>
+            Bırakış:{last.release.angleDeg != null ? ` açı ${Math.round(last.release.angleDeg)}°` : ''}
+            {last.release.releaseMs != null ? ` · süre ${(last.release.releaseMs / 1000).toFixed(2)} sn` : ''}
+            {last.release.releaseHeightM != null ? ` · yükseklik ${last.release.releaseHeightM.toFixed(1)} m` : ''}
+            {last.release.speedMps != null ? ` · ${last.release.speedMps.toFixed(1)} m/sn` : ''}
+          </Text>
+        ) : null}
         {last?.form ? (
           <Text variant="label/m" style={styles.white}>
             Form: {last.form.length ? last.form.map((e) => FORM_TR[e.id]).join(', ') : 'belirgin hata yok'}

@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/types.ts @ e4a6902. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/types.ts @ 0dcc603. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Brief §9.2–9.3 veri tipleri. Bağımlılıksız; worklet, Node ve web'de aynı.
 
 export type Vec2 = { x: number; y: number };
@@ -77,6 +77,8 @@ export type ShotEvent = {
   /** §4.3 atış türü ölçüleri (çember genişliği cinsinden; hata ayıklama ve eşik ayarı için). */
   shotTypeInfo?: import('./shottype').ShotTypeFeatures & { near: boolean };
   position?: { code: import('./positions').PositionCode | null; angleDeg: number; distanceM: number; source: 'under_rim' | 'arc' };
+  /** Bırakma açısı/hızı/yüksekliği ve bırakma süresi (Ball AI tarzı ölçüler). */
+  release?: import('./release').ReleaseMetrics;
   /** §4.4 form hataları; boş dizi = belirgin hata yok, alan yok = ölçülemedi (poz yok / turnike / smaç). */
   form?: { id: import('./form').FormErrorId; conf: number }[];
   /** Form ölçüleri (açılar) ve ölçülemeyen hatalar (unknown, hata sayılmaz). */

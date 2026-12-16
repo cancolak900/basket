@@ -1,4 +1,4 @@
-// OTOMATİK KOPYA: hoopsight/engine/src/form.ts @ e4a6902. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/form.ts @ 0dcc603. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Brief §4.4: şut formu, hata odaklı. Motor formu puanlamaz; yalnız kesin hataları söyler.
 // Girdi: şutörün bırakıştan önceki poz dizisi (COCO-17, görüntü pikseli) + bırakış anı ve topun yeri.
 //
