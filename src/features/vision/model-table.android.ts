@@ -6,4 +6,6 @@ export const BUNDLED = {
   full: { asset: require('../../../assets/models/android/p1v2_r256_int8_xnnpack.pte'), name: 'p1v2_r256_int8', input: 256 },
   crop: { asset: require('../../../assets/models/android/p1v2_r160_int8_xnnpack.pte'), name: 'p1v2_r160_int8', input: 160 },
 } as const;
+/** Poz: RTMPose-t XNNPACK fp32 (hoopsight tools/pose). */
+export const POSE = { asset: require('../../../assets/models/android/pose_rtmpose_t_xnnpack_fp32.pte'), name: 'rtmpose_t' } as const;
 /* eslint-enable @typescript-eslint/no-require-imports */

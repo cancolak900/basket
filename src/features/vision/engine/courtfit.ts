@@ -1,4 +1,4 @@
-// OTOMATİK KOPYA: hoopsight/engine/src/courtfit.ts @ f1152f8. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/courtfit.ts @ 33a60f3. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Saha yönü (brief §4.2 konumlar için): kalibrasyon potanın zemin noktasını ve ölçeği verir ama sahanın eksenini
 // (dip çizgiye dik yön) bilmez; varsayılan "kamera eksen üzerinde". Kamera yandaysa konum açıları kayar.
 // Çözüm: zemindeki çizgi pikselleri (yay aramasındaki maske) saha düzlemine taşınır; düz saha çizgilerinden

@@ -22,6 +22,8 @@ import { useCourtCalibration } from '@/features/vision/use-court-calibration';
 setTelemetryEnabled(false);
 
 const SHOT_TYPE_TR: Partial<Record<ShotType, string>> = { layup: 'turnike', dunk: 'smaç', free_throw: 'serbest atış', tip_in: 'dokundurma' };
+/** COCO iskeleti (kollar, gövde, bacaklar, burun–omuz). */
+const SKELETON: [number, number][] = [[5, 7], [7, 9], [6, 8], [8, 10], [5, 6], [5, 11], [6, 12], [11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [0, 5], [0, 6]];
 const POSITION_TR: Record<PositionCode, string> = {
   POTA_ALTI: 'pota altı', SERBEST: 'serbest atış', SAG_KOSE: 'sağ köşe', SAG_FORVET: 'sağ forvet', TEPE: 'tepe', SOL_FORVET: 'sol forvet', SOL_KOSE: 'sol köşe',
 };
@@ -140,6 +142,26 @@ export default function DevVision() {
               return <View key={`a${i}`} style={[styles.arcDot, { left: s.x1 - 2, top: s.y1 - 2 }]} />;
             })
           : null}
+        {/* Poz (RTMPose-t): şutörün iskeleti; Ball AI gibi sarı eklem noktaları */}
+        {v.frame?.poses.flatMap((p, pi) => [
+          ...SKELETON.filter(([a, b]) => p.kps[a]![2] >= 0.3 && p.kps[b]![2] >= 0.3).map(([a, b], i) => {
+            const s1 = toScreen({ x1: p.kps[a]![0], y1: p.kps[a]![1], x2: p.kps[a]![0], y2: p.kps[a]![1] });
+            const s2 = toScreen({ x1: p.kps[b]![0], y1: p.kps[b]![1], x2: p.kps[b]![0], y2: p.kps[b]![1] });
+            const len = Math.hypot(s2.x1 - s1.x1, s2.y1 - s1.y1);
+            const ang = (Math.atan2(s2.y1 - s1.y1, s2.x1 - s1.x1) * 180) / Math.PI;
+            return (
+              <View
+                key={`b${pi}-${i}`}
+                style={[styles.bone, { left: (s1.x1 + s2.x1) / 2 - len / 2, top: (s1.y1 + s2.y1) / 2 - 1, width: len, transform: [{ rotate: `${ang}deg` }] }]}
+              />
+            );
+          }),
+          ...p.kps.map(([x, y, c], i) => {
+            if (c < 0.3 || (i > 0 && i < 5)) return null;
+            const s = toScreen({ x1: x, y1: y, x2: x, y2: y });
+            return <View key={`k${pi}-${i}`} style={[styles.joint, { left: s.x1 - 4, top: s.y1 - 4 }]} />;
+          }),
+        ])}
         {last?.shooter?.feetPx.map((p, i) => {
           const s = toScreen({ x1: p.x, y1: p.y, x2: p.x, y2: p.y });
           return <View key={`f${i}`} style={[styles.foot, { left: s.x1 - 5, top: s.y1 - 5 }]} />;
@@ -163,7 +185,7 @@ export default function DevVision() {
       <View style={styles.hud} pointerEvents="box-none">
         <Text variant="label/m" style={styles.white}>{st}</Text>
         <Text variant="label/s" style={styles.white}>
-          {v.modelVersion} · {fps} kare/sn · tam {ms?.full ?? 0} ms · kırpıntı {ms?.crop ?? 0} ms · kopya {ms?.copy ?? 0} ms
+          {v.modelVersion} · {fps} kare/sn · tam {ms?.full ?? 0} ms · kırpıntı {ms?.crop ?? 0} ms · kopya {ms?.copy ?? 0} ms · poz {ms?.pose ?? 0} ms
         </Text>
         <Text variant="label/s" style={styles.white}>Motor: {v.engineState?.phase ?? '-'}</Text>
         <Text variant="label/s" style={styles.white}>
@@ -228,6 +250,8 @@ const styles = StyleSheet.create({
   box: { position: 'absolute', borderWidth: 2 },
   crop: { position: 'absolute', borderWidth: 1, borderColor: '#FFE14D', borderStyle: 'dashed' },
   dot: { position: 'absolute', width: 6, height: 6, borderRadius: 3, backgroundColor: '#FF5A1F' },
+  bone: { position: 'absolute', height: 2, backgroundColor: 'rgba(255,255,255,0.75)' },
+  joint: { position: 'absolute', width: 8, height: 8, borderRadius: 4, backgroundColor: '#FFD400' },
   arcDot: { position: 'absolute', width: 4, height: 4, borderRadius: 2, backgroundColor: '#FF3B3B' },
   foot: { position: 'absolute', width: 10, height: 10, borderRadius: 5, backgroundColor: '#00F0FF' },
   hud: { position: 'absolute', top: 12, left: 56, gap: 2, padding: 8, borderRadius: 8, backgroundColor: 'rgba(0,0,0,0.5)' },

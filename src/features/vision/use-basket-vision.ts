@@ -7,10 +7,11 @@ import { createSynchronizable, scheduleOnRN } from 'react-native-worklets';
 import { cropYuvToRgb, type CropRect } from './crop';
 import {
   BasketEngine, calibrateFromArc, detectThreeArc, fitCourtAxis, lineMask, mergeDetections, planCrops, roiForTier, scaleConic,
-  type Calibration, type CourtCalibration, type Detection, type EngineConfig, type ShotEvent, type ThreeArc,
+  type Calibration, type CourtCalibration, type Detection, type EngineConfig, type Pose, type ShotEvent, type ThreeArc,
 } from './engine';
 import type { Tilt } from './device-tilt';
 import { intrinsicsFrom35mm } from './use-court-calibration';
+import { pickShooter, POSE_H, POSE_W, runPose, usePoseModel } from './pose';
 import engineJson from './engine/engine.json';
 import { MODEL_VERSION, PLACEHOLDER, TIER, useBundledDetectors } from './models';
 
@@ -56,7 +57,7 @@ function courtFromArc(med: Uint8Array, arc: ThreeArc, rim: Calibration['rim'], t
   return { ...sm, H: Hm, pose: { ...sm.pose, f: sm.pose.f * k, cx: sm.pose.cx * k, cy: sm.pose.cy * k } };
 }
 
-export type FrameDets = { t: number; w: number; h: number; dets: Detection[]; ms: { full: number; crop: number; copy: number; ball: number } };
+export type FrameDets = { t: number; w: number; h: number; dets: Detection[]; poses: Pose[]; ms: { full: number; crop: number; copy: number; ball: number; pose: number } };
 export type VisionStatus = 'loading' | 'searching' | 'tracking' | 'manual' | 'error';
 
 // Kamera iş parçacığı ile JS arasında paylaşılan durum (state kapanışına güvenmeden)
@@ -87,6 +88,7 @@ export function useBasketVision(
   const sameModel = models.full?.modelPath === models.crop?.modelPath;
   const cropDet = useObjectDetector(models.crop ?? PLACEHOLDER, { preventLoad: !models.crop || sameModel });
   const cropReady = sameModel ? fullDet : cropDet;
+  const { pose } = usePoseModel();
   const { resizer } = useResizer({ ...FULL_IN, channelOrder: 'rgb', dataType: 'uint8', scaleMode: 'stretch', pixelLayout: 'interleaved' });
 
   const [frame, setFrame] = useState<FrameDets | null>(null);
@@ -216,12 +218,13 @@ export function useBasketVision(
 
   // JS tarafı: birleştir, kalibre et, motoru besle
   const handleFrame = useCallback(
-    (f: FrameDets & { cropDets: Detection[]; fullDets: Detection[]; ballDets: Detection[]; cropUsed: CropRect | null; arcFrame?: Uint8Array }) => {
+    (f: Omit<FrameDets, 'poses'> & { poses?: Pose[]; cropDets: Detection[]; fullDets: Detection[]; ballDets: Detection[]; cropUsed: CropRect | null; arcFrame?: Uint8Array }) => {
       if (!t0.current) t0.current = f.t;
       if (f.arcFrame) collectArcFrame(f.arcFrame);
       const t = f.t - t0.current;
       const dets = mergeDetections([...f.fullDets, ...f.cropDets, ...f.ballDets], ROI);
-      setFrame({ t, w: f.w, h: f.h, dets, ms: f.ms });
+      const poses = f.poses ?? [];
+      setFrame({ t, w: f.w, h: f.h, dets, poses, ms: f.ms });
 
       const rims = dets.filter((d) => d.cls === 'rim' && d.score >= CFG.detector.minScore.rim);
       if (!engine.current) {
@@ -247,7 +250,7 @@ export function useBasketVision(
         return;
       }
 
-      const out = engine.current.push({ t, detections: dets });
+      const out = engine.current.push({ t, detections: dets, ...(poses.length ? { poses } : {}) });
       onFrame.current?.({ t, w: f.w, h: f.h, dets }, engine.current.debugState().rim);
       // Şut penceresinde tam kareyi seyrelt (kırpıntı hızlı dönsün)
       const dbg = engine.current.debugState();
@@ -284,6 +287,10 @@ export function useBasketVision(
   const detectFull = fullDet.detectObjectsWorklet;
   const detectCrop = cropReady.detectObjectsWorklet;
   const cropBuf = useMemo(() => new Uint8Array(MAX_CROP * MAX_CROP * 3), []);
+  const poseBuf = useMemo(() => new Float32Array(POSE_W * POSE_H * 3), []);
+  const poseXy = useMemo(() => new Float32Array(34), []);
+  const poseConf = useMemo(() => new Float32Array(17), []);
+  const minPlayer = CFG.detector.minScore.player;
   const ballBuf = useMemo(() => new Uint8Array(MAX_CROP * MAX_CROP * 3), []);
   const minScore = Math.min(CFG.detector.minScore.ball, 0.25);
   const border = ROI.borderPx;
@@ -304,7 +311,7 @@ export function useBasketVision(
         const H = frame.height;
         const c = cropSync.getDirty();
         const bcrop = ballCropSync.getDirty();
-        const ms = { full: 0, crop: 0, copy: 0, ball: 0 };
+        const ms = { full: 0, crop: 0, copy: 0, ball: 0, pose: 0 };
         // Native kırpıntıyı ham YUV'den alıp modele verir; tespitleri görüntü pikseline taşır
         const runCrop = (r: CropRect, store: Uint8Array, out: Detection[]): boolean => {
           const buf = store.subarray(0, r.size * r.size * 3);
@@ -354,7 +361,18 @@ export function useBasketVision(
           }
           ms.full = Date.now() - s1;
         }
-        scheduleOnRN(handleFrame, { t: now, w: W, h: H, dets: [], fullDets, cropDets, ballDets, cropUsed: c, ms, ...(arcFrame ? { arcFrame } : {}) });
+        // Poz: tam karenin çalıştığı karelerde (5 Hz) topa en yakın oyuncu; şutörün ayakları ve iskelet çizimi için
+        const poses: Pose[] = [];
+        if (pose && fullDets.length) {
+          const shooter = pickShooter([...fullDets, ...ballDets], minPlayer);
+          if (shooter) {
+            const s3 = Date.now();
+            const p = runPose(frame, pose, shooter, poseBuf, poseXy, poseConf, vuOrder.getDirty());
+            if (p) poses.push(p);
+            ms.pose = Date.now() - s3;
+          }
+        }
+        scheduleOnRN(handleFrame, { t: now, w: W, h: H, dets: [], poses, fullDets, cropDets, ballDets, cropUsed: c, ms, ...(arcFrame ? { arcFrame } : {}) });
       } catch {
         // tek kare hatası hattı durdurmasın
       } finally {

@@ -8,4 +8,6 @@ export const BUNDLED = {
   full: { asset: p1, name: 'p1_nano_v2', input: 384 },
   crop: { asset: p1, name: 'p1_nano_v2', input: 384 },
 } as const;
+/** Poz: RTMPose-t CoreML FP16 (hoopsight tools/pose). */
+export const POSE = { asset: require('../../../assets/models/ios/pose_rtmpose_t_coreml_fp16.pte'), name: 'rtmpose_t' } as const;
 /* eslint-enable @typescript-eslint/no-require-imports */

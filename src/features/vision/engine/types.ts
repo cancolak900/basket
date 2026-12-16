@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/types.ts @ f1152f8. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/types.ts @ 33a60f3. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Brief §9.2–9.3 veri tipleri. Bağımlılıksız; worklet, Node ve web'de aynı.
 
 export type Vec2 = { x: number; y: number };
@@ -19,6 +19,9 @@ export type Ambiguity =
 /** Görüntü pikselinde tespit (dedektör çıktısı, letterbox'tan geri ölçeklenmiş). */
 export type Detection = { cls: string; score: number; x1: number; y1: number; x2: number; y2: number };
 
+/** Bir oyuncunun pozu: kutusu ve 17 eklem [x, y, güven] (COCO sırası; 15 sol, 16 sağ ayak bileği). */
+export type Pose = { box: { x1: number; y1: number; x2: number; y2: number }; kps: Array<[number, number, number]> };
+
 /** Kare başına motor girdisi (§9.2). */
 export type FrameInput = {
   /** Oyun başından ms. */
@@ -26,6 +29,8 @@ export type FrameInput = {
   detections: Detection[];
   /** Şutörün ayak noktaları (görüntü pikseli): taban/ayak ucu; P5 çıktısı. */
   feet?: Vec2[];
+  /** Oyuncu pozları (RTMPose, COCO 17 eklem; görüntü pikseli + güven). Varsa şutörün ayakları ayak bileklerinden. */
+  poses?: Pose[];
   /** P8 görüntü örtme testi sonucu (varsa). */
   lineObservation?: LineState;
   /** IMU özeti: son kareden beri dönüş (derece). */

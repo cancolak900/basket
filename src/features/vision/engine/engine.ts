@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ f1152f8. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ 33a60f3. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Karar motoru. M0 iskeleti: uçtan uca akış çalışır; P3 (Kalman/parabol), P6 (atış türü) ve
 // P7 (zamansal sınıflandırıcı) M2/M5'te bu iskeletin içine yerleşir.
 
@@ -10,7 +10,7 @@ import { decidePosition } from './positions';
 import { classifyShotType, shotTypeFeatures } from './shottype';
 import { BallTrail, type TrailPoint } from './balltrack';
 import { decidePointsByDistance } from './threepoint';
-import type { Ambiguity, Calibration, Detection, FrameInput, ShotEvent, ShotType, Vec2 } from './types';
+import type { Ambiguity, Calibration, Detection, FrameInput, Pose, ShotEvent, ShotType, Vec2 } from './types';
 import { classifyZone } from './zones';
 
 type Box = { x1: number; y1: number; x2: number; y2: number };
@@ -70,6 +70,8 @@ export class BasketEngine {
   private stats = { shots: 0, ambiguous: 0 };
   /** Çizim için top izi (tahmine en yakın top, boşluklar dolu); basket kararı ayrı izden (track) verilir. */
   private trail = new BallTrail();
+  /** Poz geçmişi (varsa): şutörün ayakları ayak bileklerinden. */
+  private poses: Array<[number, Pose[]]> = [];
   status: EngineStatus = 'no_calibration';
 
   constructor(cfg: EngineConfig, opts: EngineOptions = {}, calib?: Calibration) {
@@ -113,6 +115,8 @@ export class BasketEngine {
     }
     const ps = f.detections.filter((d) => d.cls === classes.player && d.score >= minScore.player);
     this.players.push([f.t, ps.map(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2 }))]);
+    if (f.poses?.length) this.poses.push([f.t, f.poses]);
+    while (this.poses.length && this.poses[0]![0] < f.t - this.cfg.shot.windowMs) this.poses.shift();
     while (this.players.length && this.players[0]![0] < f.t - this.cfg.shot.windowMs) this.players.shift();
     this.trackRim(best(f.detections, classes.rim, minScore.rim));
 
@@ -282,8 +286,28 @@ export class BasketEngine {
       }
     }
     const w = low.x2 - low.x1;
+    // Poz varsa: aynı oyuncunun bu aralıktaki pozlarından ayak bilekleri en aşağıda olanı (yerdeyken)
+    const ank = this.anklesNear(rel.t, rel.box);
+    if (ank) { this.shotFeetT = ank.t; return ank.feet; }
     this.shotFeetT = lowT;
     return [{ x: low.x1 + 0.3 * w, y: low.y2 }, { x: low.x2 - 0.3 * w, y: low.y2 }];
+  }
+
+  /** Bırakıştan önceki 0,8 sn'de, bırakıştaki oyuncu kutusuyla eşleşen pozlardan ayak bilekleri en aşağıda olanı. */
+  private anklesNear(tRel: number, box: Box): { t: number; feet: Vec2[] } | undefined {
+    const cx = (box.x1 + box.x2) / 2, w = box.x2 - box.x1;
+    let best: { t: number; feet: Vec2[]; y: number } | undefined;
+    for (const [t, ps] of this.poses) {
+      if (t < tRel - 800 || t > tRel) continue;
+      for (const p of ps) {
+        if (Math.abs((p.box.x1 + p.box.x2) / 2 - cx) > 0.6 * w) continue;
+        const a = [p.kps[15], p.kps[16]].filter((k): k is [number, number, number] => !!k && k[2] >= 0.3);
+        if (a.length < 2) continue;
+        const y = Math.max(a[0]![1], a[1]![1]);
+        if (!best || y > best.y) best = { t, y, feet: a.map(([x, yy]) => ({ x, y: yy })) };
+      }
+    }
+    return best && { t: best.t, feet: best.feet };
   }
 
   /**
