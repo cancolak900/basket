@@ -11,7 +11,7 @@ import {
 } from './engine';
 import type { Tilt } from './device-tilt';
 import { intrinsicsFrom35mm } from './use-court-calibration';
-import { pickShooter, POSE_H, POSE_W, runPose, usePoseModel } from './pose';
+import { ballNearBox, boxFromPose, pickShooter, POSE_H, POSE_W, runPose, usePoseModel } from './pose';
 import engineJson from './engine/engine.json';
 import { MODEL_VERSION, PLACEHOLDER, TIER, useBundledDetectors } from './models';
 
@@ -70,6 +70,14 @@ const ARC_FRAMES = 9;
 const ARC_EVERY = 2;
 const fullEveryMs = createSynchronizable(1000 / ROI.fullFrameHzIdle);
 const lastFullAt = createSynchronizable(0);
+/**
+ * Şut formu (brief §4.4) bırakış çevresinde sık poz ister: tam kareler (5 Hz) arasında top şutörün elindeyken son
+ * şutör kutusunda (her pozdan sonra eklemlerden güncellenir) POSE_EVERY_MS aralıkla poz.
+ */
+const shooterSync = createSynchronizable<{ box: Detection; at: number } | null>(null);
+const lastPoseAt = createSynchronizable(0);
+const POSE_HOLD_MS = 700;
+const POSE_EVERY_MS = 66;
 // NV21 (V önce) mi: Android'de cihaz sınaması gerekebilir; dev ekranında değiştirilebilir
 const vuOrder = createSynchronizable(false);
 
@@ -155,6 +163,7 @@ export function useBasketVision(
     setThreeArc(null);
     arcGrab.setBlocking(false);
     lastFullAt.setBlocking(0);
+    shooterSync.setBlocking(null);
   }, [applyCrop, applyBallCrop]);
 
   /**
@@ -361,14 +370,24 @@ export function useBasketVision(
           }
           ms.full = Date.now() - s1;
         }
-        // Poz: tam karenin çalıştığı karelerde (5 Hz) topa en yakın oyuncu; şutörün ayakları ve iskelet çizimi için
+        // Poz: tam karede topa en yakın oyuncu; aradaki karelerde top şutörün elindeyse (form analizi) izlenen kutuda
         const poses: Pose[] = [];
-        if (pose && fullDets.length) {
-          const shooter = pickShooter([...fullDets, ...ballDets], minPlayer);
-          if (shooter) {
+        if (pose) {
+          let target: Detection | undefined;
+          if (fullDets.length) target = pickShooter([...fullDets, ...ballDets], minPlayer);
+          else {
+            const sh = shooterSync.getDirty();
+            if (sh && now - sh.at <= POSE_HOLD_MS && now - lastPoseAt.getDirty() >= POSE_EVERY_MS
+              && ballNearBox([...cropDets, ...ballDets], sh.box)) target = sh.box;
+          }
+          if (target) {
             const s3 = Date.now();
-            const p = runPose(frame, pose, shooter, poseBuf, poseXy, poseConf, vuOrder.getDirty());
-            if (p) poses.push(p);
+            lastPoseAt.setBlocking(now);
+            const p = runPose(frame, pose, target, poseBuf, poseXy, poseConf, vuOrder.getDirty());
+            if (p) {
+              poses.push(p);
+              shooterSync.setBlocking({ box: boxFromPose(p, 0.3) ?? target, at: now });
+            }
             ms.pose = Date.now() - s3;
           }
         }

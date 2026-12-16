@@ -7,7 +7,7 @@ import { Camera, useCameraDevice, useCameraPermission } from 'react-native-visio
 import { Text } from '@/components/ui/text';
 import { useLandscape } from '@/features/play/use-orientation';
 import { useDeviceTilt } from '@/features/vision/device-tilt';
-import { sampleArc, type CourtCalibration, type PositionCode, type ShotType } from '@/features/vision/engine';
+import { sampleArc, type CourtCalibration, type FormErrorId, type PositionCode, type ShotType } from '@/features/vision/engine';
 import { visionTestEnabled } from '@/features/vision/flags';
 import { frameToScreen, screenToFrame } from '@/features/vision/geometry';
 import { useBasketVision } from '@/features/vision/use-basket-vision';
@@ -27,6 +27,7 @@ const SKELETON: [number, number][] = [[5, 7], [7, 9], [6, 8], [8, 10], [5, 6], [
 const POSITION_TR: Record<PositionCode, string> = {
   POTA_ALTI: 'pota altı', SERBEST: 'serbest atış', SAG_KOSE: 'sağ köşe', SAG_FORVET: 'sağ forvet', TEPE: 'tepe', SOL_FORVET: 'sol forvet', SOL_KOSE: 'sol köşe',
 };
+const FORM_TR: Record<FormErrorId, string> = { no_knee_bend: 'diz bükülmedi', no_elbow_bend: 'dirsek bükülmedi', two_hand_push: 'iki elle itti' };
 const COLORS: Record<string, string> = { ball: '#FF5A1F', rim: '#3BE37A', player: '#3DD9FF', net: '#C9A2FF', backboard: '#BBBBBB' };
 
 export default function DevVision() {
@@ -203,6 +204,12 @@ export default function DevVision() {
               : ''}
             {last.position ? ` · ${last.position.code ? POSITION_TR[last.position.code] : 'konum belirsiz'} (${Math.round(last.position.angleDeg)}°, ${last.position.distanceM.toFixed(1)} m)` : ''}
             {last.ambiguity?.length ? ` · ${last.ambiguity.join(', ')}` : ''}
+          </Text>
+        ) : null}
+        {last?.form ? (
+          <Text variant="label/m" style={styles.white}>
+            Form: {last.form.length ? last.form.map((e) => FORM_TR[e.id]).join(', ') : 'belirgin hata yok'}
+            {last.formInfo ? ` (diz ${last.formInfo.kneeDeg ?? '?'}°, dirsek ${last.formInfo.elbowDeg ?? '?'}°, ${last.formInfo.frames} poz)` : ''}
           </Text>
         ) : null}
       </View>

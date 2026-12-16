@@ -69,6 +69,23 @@
     "dunkMinReleaseRim": -0.3,
     "dunkMaxApexRim": 1
   },
+  "form": {
+    "_note": "Brief §4.4: yalnız kesin hatalar. Açı = 2B açı ile segment boyu tahmininin küçüğü (arkadan kısalma hatayı gizler, yanlış alarm üretmez). Eklem güveni < minKpConf ise o hata ölçülemedi (unknown).",
+    "minKpConf": 0.3,
+    "windowMs": 1200,
+    "minFrames": 4,
+    "kneeStraightDeg": 160,
+    "elbowStraightDeg": 150,
+    "setWindowMs": 700,
+    "twoHandWristBall": 1.5,
+    "twoHandExtendDeg": 40,
+    "twoHandWindowMs": 250,
+    "twoHandMaxWristDy": 0.3,
+    "twoHandMinSideDx": 0.4,
+    "twoHandMinSideRatio": 0.75,
+    "releaseMaxGapMs": 80,
+    "_twoHandNote": "İki elle itme: arkadan bakışta yatay simetriyle (iki bilek topun iki yanında eşit uzakta). Yalnız tek elle atan şutörlerde yanlış alarm ölçüldü; pozitif örnekle doğrulanmadı."
+  },
   "calibration": {
     "_note": "Brief §4.0. Telefon bu yükseklikten alçaksa 2/3 ve konum kapanır.",
     "minCameraHeightM": 1.0,

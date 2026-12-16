@@ -159,6 +159,35 @@ export function pickShooter(dets: Detection[], minScore: number): Detection | un
   return best;
 }
 
+/** Pozun güvenli eklemlerinden oyuncu kutusu (tam kareler arasında şutörü izlemek için); baş için üstte pay. */
+export function boxFromPose(p: Pose, minConf: number): Detection | null {
+  'worklet';
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity, n = 0;
+  for (const [x, y, c] of p.kps) {
+    if (c < minConf) continue;
+    n++;
+    if (x < x1) x1 = x;
+    if (x > x2) x2 = x;
+    if (y < y1) y1 = y;
+    if (y > y2) y2 = y;
+  }
+  if (n < 6) return null;
+  const w = x2 - x1, h = y2 - y1;
+  return { cls: 'player', score: 1, x1: x1 - 0.15 * w, y1: y1 - 0.12 * h, x2: x2 + 0.15 * w, y2: y2 + 0.05 * h };
+}
+
+/** Top oyuncu kutusunda (yanlarda ve üstte kutu genişliğinin %30'u kadar pay) mı: şut hazırlığı. */
+export function ballNearBox(dets: Detection[], box: Detection): boolean {
+  'worklet';
+  const m = 0.3 * (box.x2 - box.x1);
+  for (const d of dets) {
+    if (d.cls !== 'ball') continue;
+    const x = (d.x1 + d.x2) / 2, y = (d.y1 + d.y2) / 2;
+    if (x > box.x1 - m && x < box.x2 + m && y > box.y1 - m && y < box.y2) return true;
+  }
+  return false;
+}
+
 /** Kamera iş parçacığında tek oyuncunun pozu (görüntü pikseli). */
 export function runPose(
   frame: Frame, r: PoseRunner, box: Detection, buf: Float32Array, xyBuf: Float32Array, cBuf: Float32Array, vuOrder: boolean,

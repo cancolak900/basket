@@ -1,4 +1,4 @@
-// OTOMATİK KOPYA: hoopsight/engine/src/balltrack.ts @ 33a60f3. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/balltrack.ts @ e4a6902. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Top izi (yol haritası: "Topun gidişini gösterme"; Ball AI tarzı iz). Kare kare takip + kayıp kare doldurma.
 //
 // Takip: her karede en yüksek skorlu top değil, beklenen yere en yakın top seçilir. Beklenen yer son windowMs

@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ 33a60f3. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/engine.ts @ e4a6902. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Karar motoru. M0 iskeleti: uçtan uca akış çalışır; P3 (Kalman/parabol), P6 (atış türü) ve
 // P7 (zamansal sınıflandırıcı) M2/M5'te bu iskeletin içine yerleşir.
 
@@ -9,6 +9,7 @@ import { decidePointsByLine } from './lines';
 import { decidePosition } from './positions';
 import { classifyShotType, shotTypeFeatures } from './shottype';
 import { BallTrail, type TrailPoint } from './balltrack';
+import { analyzeForm, DEFAULT_FORM, type PoseFrame } from './form';
 import { decidePointsByDistance } from './threepoint';
 import type { Ambiguity, Calibration, Detection, FrameInput, Pose, ShotEvent, ShotType, Vec2 } from './types';
 import { classifyZone } from './zones';
@@ -116,7 +117,8 @@ export class BasketEngine {
     const ps = f.detections.filter((d) => d.cls === classes.player && d.score >= minScore.player);
     this.players.push([f.t, ps.map(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2 }))]);
     if (f.poses?.length) this.poses.push([f.t, f.poses]);
-    while (this.poses.length && this.poses[0]![0] < f.t - this.cfg.shot.windowMs) this.poses.shift();
+    // Form analizi bırakıştan 1,2 sn öncesine bakar; sonuç çembere varıştan (top kaybolursa +1,2 sn) sonra çıkar
+    while (this.poses.length && this.poses[0]![0] < f.t - this.cfg.shot.windowMs - 2000) this.poses.shift();
     while (this.players.length && this.players[0]![0] < f.t - this.cfg.shot.windowMs) this.players.shift();
     this.trackRim(best(f.detections, classes.rim, minScore.rim));
 
@@ -227,7 +229,7 @@ export class BasketEngine {
   }
 
   /** Bırakış: topun tMax'tan önce bir oyuncu kutusunun içinde son görüldüğü iz noktası ve o kutu. */
-  private findRelease(tMax: number): { t: number; x: number; y: number; box: Box } | undefined {
+  private findRelease(tMax: number): { t: number; x: number; y: number; w: number; box: Box } | undefined {
     // Oyuncular yalnız tam karede bulunur (5 Hz); kırpıntı karelerinde liste boş. En yakın dolu kare (±300 ms).
     const at = (t: number) => {
       let bestI = -1;
@@ -238,11 +240,11 @@ export class BasketEngine {
       return bestI < 0 ? [] : this.players[bestI]![1];
     };
     for (let i = this.track.length - 1; i >= 0; i--) {
-      const [t, x, y] = this.track[i]!;
+      const [t, x, y, w] = this.track[i]!;
       if (t > tMax) continue;
       for (const b of at(t)) {
         const m = 0.15 * (b.x2 - b.x1);
-        if (x > b.x1 - m && x < b.x2 + m && y > b.y1 - m && y < b.y2) return { t, x, y, box: b };
+        if (x > b.x1 - m && x < b.x2 + m && y > b.y1 - m && y < b.y2) return { t, x, y, w, box: b };
       }
     }
     return undefined;
@@ -330,6 +332,48 @@ export class BasketEngine {
     return null;
   }
 
+  /**
+   * §4.4 şut formu hataları (yalnız sıçrayarak atış ve serbest atış). Şutör: bırakıştaki oyuncu kutusuyla eşleşen poz,
+   * oradan zamanda geri/ileri en yakın kutu merkeziyle zincirlenir.
+   */
+  private form(t: number, shotType: ShotType): Pick<ShotEvent, 'form' | 'formInfo'> {
+    if ((shotType !== 'jump_shot' && shotType !== 'free_throw') || !this.poses.length) return {};
+    const rel = this.findRelease(Math.min(t, this.lastBallT, this.tAbove));
+    if (!rel) return {};
+    const cfg = { ...DEFAULT_FORM, ...this.cfg.form };
+    const cx = (b: Box) => (b.x1 + b.x2) / 2, cy = (b: Box) => (b.y1 + b.y2) / 2;
+    const span = this.poses.filter(([pt]) => pt >= rel.t - cfg.windowMs - 100 && pt <= rel.t + cfg.releaseMaxGapMs);
+    if (!span.length) return {};
+    // Başlangıç: bırakışa en yakın karede bırakış kutusuna en yakın poz
+    let i0 = 0;
+    for (let i = 1; i < span.length; i++) if (Math.abs(span[i]![0] - rel.t) < Math.abs(span[i0]![0] - rel.t)) i0 = i;
+    const w = rel.box.x2 - rel.box.x1;
+    const pick = (ps: Pose[], ref: Box) => {
+      let b: Pose | undefined, bd = Infinity;
+      for (const p of ps) {
+        const d = Math.hypot(cx(p.box) - cx(ref), cy(p.box) - cy(ref));
+        if (d < bd) { bd = d; b = p; }
+      }
+      return b && bd <= 0.6 * Math.max(w, ref.x2 - ref.x1) ? b : undefined;
+    };
+    const first = pick(span[i0]![1], rel.box);
+    if (!first) return {};
+    const chain: PoseFrame[] = [{ t: span[i0]![0], kps: first.kps }];
+    for (const dir of [-1, 1]) {
+      let ref = first.box;
+      for (let i = i0 + dir; i >= 0 && i < span.length; i += dir) {
+        const p = pick(span[i]![1], ref);
+        if (!p) continue;
+        ref = p.box;
+        chain.push({ t: span[i]![0], kps: p.kps });
+      }
+    }
+    chain.sort((a, b) => a.t - b.t);
+    const r = analyzeForm(chain, { t: rel.t, x: rel.x, y: rel.y, w: rel.w }, cfg);
+    if (r.info.frames < cfg.minFrames) return {};
+    return { form: r.errors, formInfo: r.info };
+  }
+
   /** Şutun izi: bırakıştan (bulunamazsa çembere çıkıştan 1 sn önce) sonuca kadar, boşluklar dolu. */
   private shotTrail(t: number): TrailPoint[] {
     const rel = this.findRelease(Math.min(t, this.lastBallT, this.tAbove));
@@ -381,6 +425,7 @@ export class BasketEngine {
       ...(this.shotFeetPx.length ? { shooter: { t: this.shotFeetT, feetPx: this.shotFeetPx } } : {}),
       ...this.position(),
       ...(st.info ? { shotTypeInfo: st.info } : {}),
+      ...this.form(t, shotType),
       trail: this.shotTrail(t),
       track: { pts, parabola: fitParabola(pts) },
     };
