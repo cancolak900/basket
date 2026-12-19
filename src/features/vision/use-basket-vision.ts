@@ -7,7 +7,7 @@ import { createSynchronizable, scheduleOnRN } from 'react-native-worklets';
 import { deviceFocal35, intrinsicRatio, resolveFocal, type Focal } from './camera-focal';
 import { cropYuvToRgb, type CropRect } from './crop';
 import {
-  BasketEngine, calibrateFromArc, detectThreeArc, fitCourtAxis, lineMask, mergeDetections, pickRim, planCrops, roiForTier, scaleConic,
+  ArcFinder, BasketEngine, calibrateFromArc, fitCourtAxis, lineMask, mergeDetections, pickRim, planCrops, roiForTier, scaleConic,
   type Calibration, type CourtCalibration, type Detection, type EngineConfig, type Pose, type ShotEvent, type ThreeArc,
 } from './engine';
 import type { Tilt } from './device-tilt';
@@ -66,9 +66,6 @@ const cropSync = createSynchronizable<CropRect | null>(null);
 const ballCropSync = createSynchronizable<CropRect | null>(null);
 /** Üçlük yayı araması için tam kare (640x360 RGB) kopyası istensin mi (P8, brief §4.1). */
 const arcGrab = createSynchronizable(false);
-/** Yay için kaç kare toplanır (medyan oyuncuları siler) ve her kaçıncı tam kare alınır (~0,4 sn aralık). */
-const ARC_FRAMES = 9;
-const ARC_EVERY = 2;
 const fullEveryMs = createSynchronizable(1000 / ROI.fullFrameHzIdle);
 const lastFullAt = createSynchronizable(0);
 /**
@@ -129,7 +126,8 @@ export function useBasketVision(
   useEffect(() => {
     cameraRef.current = opts.camera;
   }, [opts.camera]);
-  const arcBuf = useRef<{ frames: Uint8Array[]; seen: number; rim: Calibration['rim'] | null; w: number; h: number }>({ frames: [], seen: 0, rim: null, w: 0, h: 0 });
+  // Üçlük yayı araması (motor ArcFinder): bulunana kadar aralıklarla yeniden dener, iki ardışık denemede aynı yay gerekir
+  const arcFind = useRef<{ finder: ArcFinder; w: number; h: number } | null>(null);
   const [manual, setManual] = useState(false);
   const [events, setEvents] = useState<ShotEvent[]>([]);
   const engine = useRef<BasketEngine | null>(null);
@@ -166,7 +164,7 @@ export function useBasketVision(
       applyCrop(p ? { x: p.x, y: p.y, size: Math.min(p.size, MAX_CROP) } : null);
       // Çember (yeniden) bulundu: üçlük yayı yeniden aranır (kamera değişmiş olabilir)
       setThreeArc(null);
-      arcBuf.current = { frames: [], seen: 0, rim, w, h };
+      arcFind.current = { finder: new ArcFinder(FULL_IN.width, FULL_IN.height), w, h };
       arcGrab.setBlocking(true);
     },
     [applyCrop, currentFocal],
@@ -181,36 +179,29 @@ export function useBasketVision(
     applyCrop(null);
     applyBallCrop(null);
     setThreeArc(null);
+    arcFind.current = null;
     arcGrab.setBlocking(false);
     lastFullAt.setBlocking(0);
     shooterSync.setBlocking(null);
   }, [applyCrop, applyBallCrop]);
 
   /**
-   * Üçlük yayı (P8): çember bulununca toplanan küçük karelerin medyanında aranır. Bulunursa 2/3 kararı
-   * kalibrasyonsuz çizgiye göre verilir; bulunmazsa 2/3 için pota altı kalibrasyonu gerekir (karar 2026-12-15).
+   * Üçlük yayı (P8): çember bulununca küçük karelerin medyanında aranır; bulunamazsa aralıklarla yeniden denenir
+   * (oyuncu çizgide durmuş, kamera yeni yerleşmiş olabilir), sahte yaylar iki ardışık denemede doğrulamayla elenir.
+   * Bulunursa 2/3 kararı kalibrasyonsuz çizgiye göre verilir; bulunmazsa 2/3 için pota altı kalibrasyonu gerekir.
    */
-  const collectArcFrame = useCallback((rgb: Uint8Array) => {
-    const a = arcBuf.current;
-    a.seen += 1;
-    if (a.seen % ARC_EVERY) return;
-    a.frames.push(rgb);
-    if (a.frames.length < ARC_FRAMES) return;
-    arcGrab.setBlocking(false);
-    const n = a.frames.length;
-    const med = new Uint8Array(rgb.length);
-    const tmp = new Uint8Array(n);
-    for (let i = 0; i < med.length; i++) {
-      for (let k = 0; k < n; k++) tmp[k] = a.frames[k]![i]!;
-      tmp.sort();
-      med[i] = tmp[n >> 1]!;
-    }
-    a.frames = [];
-    if (!a.rim || !a.w) return;
+  const collectArcFrame = useCallback((rgb: Uint8Array, t: number) => {
+    const a = arcFind.current;
+    if (!a || !a.w) return;
     const s = FULL_IN.width / a.w;
     const sy = FULL_IN.height / a.h;
-    const arc = detectThreeArc(med, FULL_IN.width, FULL_IN.height, { x1: a.rim.x1 * s, y1: a.rim.y1 * sy, x2: a.rim.x2 * s, y2: a.rim.y2 * sy });
+    const r = engine.current?.debugState().rim ?? calibRef.current?.rim;
+    const rimSmall = r ? { x1: r.x1 * s, y1: r.y1 * sy, x2: r.x2 * s, y2: r.y2 * sy } : null;
+    const arc = a.finder.push(rgb, t, rimSmall);
     if (!arc) return;
+    arcGrab.setBlocking(false);
+    const med = a.finder.median!;
+    const rimAt = a.finder.rim!;
     const k = a.w / FULL_IN.width;
     const full: ThreeArc = { ...arc, conic: scaleConic(arc.conic, k), center: { x: arc.center.x * k, y: arc.center.y * k }, spanPx: arc.spanPx * k };
     setThreeArc(full);
@@ -219,7 +210,7 @@ export function useBasketVision(
     const cam = cameraRef.current;
     // Pota altı kalibrasyonu varsa o öncelikli; yoksa yaydan (eğim gerekli)
     const court = cam?.tilt && !(c?.court && c.court.source !== 'arc')
-      ? courtFromArc(med, arc, { x1: a.rim.x1 * s, y1: a.rim.y1 * sy, x2: a.rim.x2 * s, y2: a.rim.y2 * sy }, cam.tilt, currentFocal(a.w, a.h).f35, k)
+      ? courtFromArc(med, arc, rimAt, cam.tilt, currentFocal(a.w, a.h).f35, k)
       : null;
     if (e && c) {
       const next = { ...c, threeArc: full, ...(court ? { court, H: court.H } : {}) };
@@ -249,8 +240,11 @@ export function useBasketVision(
   const handleFrame = useCallback(
     (f: Omit<FrameDets, 'poses'> & { poses?: Pose[]; cropDets: Detection[]; fullDets: Detection[]; ballDets: Detection[]; cropUsed: CropRect | null; arcFrame?: Uint8Array }) => {
       if (!t0.current) t0.current = f.t;
-      if (f.arcFrame) collectArcFrame(f.arcFrame);
       const t = f.t - t0.current;
+      if (f.arcFrame) collectArcFrame(f.arcFrame, t);
+      // Bir sonraki tam karenin kopyası yalnızca yay araması kare isterse alınır
+      const af = arcFind.current?.finder;
+      if (af) arcGrab.setBlocking(af.wants(t));
       const dets = mergeDetections([...f.fullDets, ...f.cropDets, ...f.ballDets], ROI);
       const poses = f.poses ?? [];
       setFrame({ t, w: f.w, h: f.h, dets, poses, ms: f.ms });
