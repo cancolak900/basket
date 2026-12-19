@@ -81,6 +81,12 @@ const lastPoseAt = createSynchronizable(0);
 const ballNearAt = createSynchronizable(0);
 const BALL_NEAR_HOLD_MS = 1500;
 const POSE_HOLD_MS = 700;
+/**
+ * Güçlü oyuncu (minScore.player) yoksa zayıf tespit de poz kutusu olur (ör. güneşe karşı siluet: skor 0,25–0,5); poz
+ * ancak en az WEAK_POSE_MIN_KPS eklemi güvenliyse (≥ 0,3) kabul edilir. Çevrimdışı çalıştırıcıyla aynı (live_server.py).
+ */
+const WEAK_PLAYER_MIN = 0.25;
+const WEAK_POSE_MIN_KPS = 8;
 const POSE_EVERY_MS = 66;
 // NV21 (V önce) mi: Android'de cihaz sınaması gerekebilir; dev ekranında değiştirilebilir
 const vuOrder = createSynchronizable(false);
@@ -394,8 +400,18 @@ export function useBasketVision(
         const poses: Pose[] = [];
         if (pose) {
           let target: Detection | undefined;
+          let weak = false;
           if (fullDets.length) {
             target = pickShooter([...fullDets, ...ballDets], minPlayer);
+            if (!target) {
+              // Güçlü oyuncu yok: önce son pozun kutusu (sıçrarken skor düşer), yoksa zayıf tespit
+              const sh = shooterSync.getDirty();
+              if (sh && now - sh.at <= POSE_HOLD_MS) target = sh.box;
+              else {
+                target = pickShooter([...fullDets, ...ballDets], WEAK_PLAYER_MIN);
+                weak = !!target;
+              }
+            }
             if (target && ballNearBox([...fullDets, ...cropDets, ...ballDets], target)) ballNearAt.setBlocking(now);
           }
           else {
@@ -409,7 +425,9 @@ export function useBasketVision(
             const s3 = Date.now();
             lastPoseAt.setBlocking(now);
             const p = runPose(frame, pose, target, poseBuf, poseXy, poseConf, vuOrder.getDirty());
-            if (p) {
+            let good = 0;
+            if (p && weak) for (const k of p.kps) if (k[2] >= 0.3) good++;
+            if (p && (!weak || good >= WEAK_POSE_MIN_KPS)) {
               poses.push(p);
               shooterSync.setBlocking({ box: boxFromPose(p, 0.3) ?? target, at: now });
             }
