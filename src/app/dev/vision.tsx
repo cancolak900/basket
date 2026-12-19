@@ -1,11 +1,12 @@
 import { Redirect, router } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { setTelemetryEnabled } from 'react-native-executorch';
 import { Camera, useCameraDevice, useCameraPermission } from 'react-native-vision-camera';
 
 import { Text } from '@/components/ui/text';
 import { useLandscape } from '@/features/play/use-orientation';
+import { deviceFocal35, type FocalSource } from '@/features/vision/camera-focal';
 import { useDeviceTilt } from '@/features/vision/device-tilt';
 import { sampleArc, type CourtCalibration, type FormErrorId, type PositionCode, type ShotType } from '@/features/vision/engine';
 import { visionTestEnabled } from '@/features/vision/flags';
@@ -13,6 +14,9 @@ import { frameToScreen, screenToFrame } from '@/features/vision/geometry';
 import { useBasketVision } from '@/features/vision/use-basket-vision';
 import { ReleaseGauge, SessionStats, ShotMap, VisionOverlay } from '@/features/vision/vision-overlay';
 import { useCourtCalibration } from '@/features/vision/use-court-calibration';
+
+type CourtFeed = ReturnType<typeof useCourtCalibration>['feed'];
+const FOCAL_TR: Record<FocalSource, string> = { intrinsics: 'kamera', device: 'cihaz', assumed: 'varsayılan' };
 
 // Görüntü işleme test ekranı: hoopsight motoru (RF-DETR Nano + TS karar motoru).
 // Tam kare + pota kırpıntısı, çember otomatik bulunur (dokunarak elle de verilebilir), basket/ıska canlı sayılır.
@@ -36,9 +40,15 @@ export default function DevVision() {
   const { width: vw, height: vh } = useWindowDimensions();
   const tilt = useDeviceTilt();
   const setCourtRef = useRef<(c: CourtCalibration | null) => void>(() => {});
-  const cc = useCourtCalibration({ tilt, focal35: device?.focalLength, onCalibrated: (c) => setCourtRef.current(c) });
   const camera = useMemo(() => ({ tilt, focal35: device?.focalLength }), [tilt, device?.focalLength]);
-  const v = useBasketVision({ onFrame: cc.feed, camera });
+  // Saha kalibrasyonu motorun çözdüğü odağı kullanır (iOS: iç parametreler); kalibrasyon kareleri ref üzerinden
+  const feedRef = useRef<CourtFeed | null>(null);
+  const onFrame = useCallback<CourtFeed>((f, rim) => feedRef.current?.(f, rim), []);
+  const v = useBasketVision({ onFrame, camera });
+  const cc = useCourtCalibration({ tilt, focal35: v.focal?.f35 ?? deviceFocal35(device?.focalLength), onCalibrated: (c) => setCourtRef.current(c) });
+  useEffect(() => {
+    feedRef.current = cc.feed;
+  }, [cc.feed]);
   useEffect(() => {
     setCourtRef.current = v.setCourt;
   }, [v.setCourt]);
@@ -170,7 +180,7 @@ export default function DevVision() {
         </View>
         {debug ? (<>
         <Text variant="label/s" style={styles.white}>
-          {v.modelVersion} · {fps} kare/sn · tam {ms?.full ?? 0} ms · kırpıntı {ms?.crop ?? 0} ms · kopya {ms?.copy ?? 0} ms · poz {ms?.pose ?? 0} ms
+          {v.modelVersion} · {fps} kare/sn · odak {v.focal ? `${Math.round(v.focal.f35)} mm (${FOCAL_TR[v.focal.source]})` : '–'} · tam {ms?.full ?? 0} ms · kırpıntı {ms?.crop ?? 0} ms · kopya {ms?.copy ?? 0} ms · poz {ms?.pose ?? 0} ms
         </Text>
         <Text variant="label/s" style={styles.white}>Motor: {v.engineState?.phase ?? '-'}</Text>
         <Text variant="label/s" style={styles.white}>

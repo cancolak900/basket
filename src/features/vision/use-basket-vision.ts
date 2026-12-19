@@ -4,6 +4,7 @@ import { useFrameOutput } from 'react-native-vision-camera';
 import { useResizer } from 'react-native-vision-camera-resizer';
 import { createSynchronizable, scheduleOnRN } from 'react-native-worklets';
 
+import { deviceFocal35, intrinsicRatio, resolveFocal, type Focal } from './camera-focal';
 import { cropYuvToRgb, type CropRect } from './crop';
 import {
   BasketEngine, calibrateFromArc, detectThreeArc, fitCourtAxis, lineMask, mergeDetections, planCrops, roiForTier, scaleConic,
@@ -83,6 +84,8 @@ const POSE_HOLD_MS = 700;
 const POSE_EVERY_MS = 66;
 // NV21 (V önce) mi: Android'de cihaz sınaması gerekebilir; dev ekranında değiştirilebilir
 const vuOrder = createSynchronizable(false);
+/** Kamera iç parametre matrisinden odak / uzun kenar (yalnız iOS; 0 = henüz yok). */
+const focalSync = createSynchronizable(0);
 
 export function useBasketVision(
   opts: {
@@ -112,6 +115,11 @@ export function useBasketVision(
     calibRef.current = calib;
   }, [calib]);
   const cameraRef = useRef(opts.camera);
+  const [focal, setFocal] = useState<Focal | null>(null);
+  const currentFocal = useCallback(
+    (w: number, h: number) => resolveFocal({ ratio: focalSync.getDirty(), focal35: deviceFocal35(cameraRef.current?.focal35) }, w, h),
+    [],
+  );
   useEffect(() => {
     cameraRef.current = opts.camera;
   }, [opts.camera]);
@@ -142,9 +150,10 @@ export function useBasketVision(
   const startWithRim = useCallback(
     (rim: Calibration['rim'], w: number, h: number, isManual: boolean) => {
       const c: Calibration = { H: [1, 0, 0, 0, 1, 0, 0, 0, 1], rim, imageWidth: w, imageHeight: h };
-      // Odak (piksel): bırakma açısında mesafe için (35 mm eşdeğeri, uzun kenar 36 mm karşılığı)
-      const f35 = cameraRef.current?.focal35;
-      engine.current = new BasketEngine(CFG, f35 ? { focalPx: (f35 / 36) * Math.max(w, h) } : {}, c);
+      // Odak (piksel): bırakış açısı/yüksekliğinde mesafe için. Varsayılansa motor kendi varsayılanını kullanır.
+      const f = currentFocal(w, h);
+      setFocal(f);
+      engine.current = new BasketEngine(CFG, f.source === 'assumed' ? {} : { focalPx: f.px }, c);
       setCalib(c);
       setManual(isManual);
       const [p] = planCrops({ width: w, height: h }, rim, undefined, ROI);
@@ -154,7 +163,7 @@ export function useBasketVision(
       arcBuf.current = { frames: [], seen: 0, rim, w, h };
       arcGrab.setBlocking(true);
     },
-    [applyCrop],
+    [applyCrop, currentFocal],
   );
 
   const reset = useCallback(() => {
@@ -204,14 +213,14 @@ export function useBasketVision(
     const cam = cameraRef.current;
     // Pota altı kalibrasyonu varsa o öncelikli; yoksa yaydan (eğim gerekli)
     const court = cam?.tilt && !(c?.court && c.court.source !== 'arc')
-      ? courtFromArc(med, arc, { x1: a.rim.x1 * s, y1: a.rim.y1 * sy, x2: a.rim.x2 * s, y2: a.rim.y2 * sy }, cam.tilt, cam.focal35, k)
+      ? courtFromArc(med, arc, { x1: a.rim.x1 * s, y1: a.rim.y1 * sy, x2: a.rim.x2 * s, y2: a.rim.y2 * sy }, cam.tilt, currentFocal(a.w, a.h).f35, k)
       : null;
     if (e && c) {
       const next = { ...c, threeArc: full, ...(court ? { court, H: court.H } : {}) };
       e.setCalibration({ ...next, rim: e.debugState().rim ?? next.rim });
       setCalib(next);
     }
-  }, []);
+  }, [currentFocal]);
 
   /** Saha kalibrasyonu (pota altı adımı) bitince: motor 2/3 kararını mesafeyle vermeye başlar (brief §4.1). */
   const setCourt = useCallback((court: CourtCalibration | null) => {
@@ -313,6 +322,8 @@ export function useBasketVision(
   const frameOutput = useFrameOutput({
     pixelFormat: 'yuv',
     dropFramesWhileBusy: true,
+    // Gerçek odak (iOS): karelere iç parametre matrisi eklenir (video sabitleme kapalıyken; Android'de yok sayılır)
+    enableCameraMatrixDelivery: true,
     enablePhysicalBufferRotation: true,
     onFrameDropped: () => {},
     onFrame(frame) {
@@ -323,6 +334,10 @@ export function useBasketVision(
         const now = Date.now();
         const W = frame.width;
         const H = frame.height;
+        if (focalSync.getDirty() === 0) {
+          const r = intrinsicRatio(frame.cameraIntrinsicMatrix, W, H);
+          if (r) focalSync.setBlocking(r);
+        }
         const c = cropSync.getDirty();
         const bcrop = ballCropSync.getDirty();
         const ms = { full: 0, crop: 0, copy: 0, ball: 0, pose: 0 };
@@ -432,6 +447,8 @@ export function useBasketVision(
     crop,
     ballCrop,
     threeArc,
+    /** Kullanılan kamera odağı ve kaynağı (çember bulununca belirlenir). */
+    focal,
     events,
     engineState,
     setManualRim,

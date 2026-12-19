@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { setTelemetryEnabled } from 'react-native-executorch';
 import { Camera, useCameraDevice, useCameraPermission } from 'react-native-vision-camera';
@@ -18,7 +18,9 @@ setTelemetryEnabled(false);
 export function VisionCameraLayer({ onShot }: { onShot: (e: ShotEvent) => void }) {
   const { hasPermission, requestPermission } = useCameraPermission();
   const device = useCameraDevice('back');
-  const v = useBasketVision({ onShot });
+  // Odak: iOS'ta karedeki iç parametrelerden, yoksa cihazın 35 mm karşılığından (bırakış açısı ve yüksekliği için)
+  const camera = useMemo(() => ({ tilt: null, focal35: device?.focalLength }), [device?.focalLength]);
+  const v = useBasketVision({ onShot, camera });
   const { width, height } = useWindowDimensions();
 
   useEffect(() => {
