@@ -7,7 +7,7 @@ import { createSynchronizable, scheduleOnRN } from 'react-native-worklets';
 import { deviceFocal35, intrinsicRatio, resolveFocal, type Focal } from './camera-focal';
 import { cropYuvToRgb, type CropRect } from './crop';
 import {
-  BasketEngine, calibrateFromArc, detectThreeArc, fitCourtAxis, lineMask, mergeDetections, planCrops, roiForTier, scaleConic,
+  BasketEngine, calibrateFromArc, detectThreeArc, fitCourtAxis, lineMask, mergeDetections, pickRim, planCrops, roiForTier, scaleConic,
   type Calibration, type CourtCalibration, type Detection, type EngineConfig, type Pose, type ShotEvent, type ThreeArc,
 } from './engine';
 import type { Tilt } from './device-tilt';
@@ -255,9 +255,9 @@ export function useBasketVision(
       const poses = f.poses ?? [];
       setFrame({ t, w: f.w, h: f.h, dets, poses, ms: f.ms });
 
-      const rims = dets.filter((d) => d.cls === 'rim' && d.score >= CFG.detector.minScore.rim);
       if (!engine.current) {
-        const best = rims.sort((a, b) => b.score - a.score)[0];
+        // Karede birden çok pota olabilir: kenara değen (yarım görünen) çember yalnızca başka aday yoksa (motor pickRim)
+        const best = pickRim(dets, f.w, f.h, { minScore: CFG.detector.minScore.rim });
         if (best) {
           lastRimSeen.current = t;
           startWithRim({ x1: best.x1, y1: best.y1, x2: best.x2, y2: best.y2 }, f.w, f.h, false);

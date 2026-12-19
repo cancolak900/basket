@@ -1,4 +1,4 @@
-// OTOMATİK KOPYA: hoopsight/engine/src/calibration.ts @ 0dcc603. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/calibration.ts @ 927d7d4. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // P4 saha kalibrasyonu (brief §4.0): çizgisiz, pota altı adımıyla.
 //
 // Bilinenler: çember zeminden RIM_HEIGHT_M yukarıda, çapı RIM_DIAMETER_M; kameranın odak uzaklığı (px);

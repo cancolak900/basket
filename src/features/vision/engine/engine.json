@@ -94,7 +94,12 @@
     "maxApexRatio": 1.15,
     "gatherMaxMs": 2000,
     "freeThrowDistM": 4.35,
-    "defaultFocal35": 26
+    "defaultFocal35": 26,
+    "_note_flight": "Serbest uçuş sürekliliği: iz boşlukta (> maxGapMs; top kadraj üstünden çıkıp döndüyse hariç), imkânsız sıçramada (> maxBallSpeedMps) ya da ardışık karede boyut değişiminde (> maxWidthRatio) kesilir; bırakıştan hemen sonra kesilirse bırakış geçersiz (release_jump). Çemberin yanında iniş adımı contactDecel oranından fazla küçülürse (değdi/yuvarlanıyor) uçuş biter.",
+    "maxGapMs": 250,
+    "maxBallSpeedMps": 18,
+    "maxWidthRatio": 1.6,
+    "contactDecel": 0.3
   },
   "calibration": {
     "_note": "Brief §4.0. Telefon bu yükseklikten alçaksa 2/3 ve konum kapanır.",
@@ -148,7 +153,10 @@
     "ballLostMs": 1200,
     "_netNote": "Top fileye girip görünmez olursa: çember kutusu alt kenarı sapması / çember genişliği bu değeri geçerse (file sallandı) basket. maxJumpRim: ardışık iki top noktası arası çember genişliğinin bu katından fazlaysa aradan geçiş hesaplanmaz.",
     "netMotionMin": 0.12,
-    "maxJumpRim": 3.0
+    "maxJumpRim": 3.0,
+    "_suspectNote": "Karar izi: çemberin yakınında (yatayda 3, dikeyde 2 çember genişliği) skoru suspectScore altında ve top/çember genişliği suspectRimRatio dışında olan top tespiti sahte sayılır (çember yanında büyük sahte tespit; gerçek oran ≈ 0,53).",
+    "suspectScore": 0.5,
+    "suspectRimRatio": [0.35, 0.7]
   },
   "shot": {
     "minTrackPoints": 6,

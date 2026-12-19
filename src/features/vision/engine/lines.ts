@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/array-type -- hoopsight kod stili */
-// OTOMATİK KOPYA: hoopsight/engine/src/lines.ts @ 0dcc603. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/lines.ts @ 927d7d4. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // P8 (brief §4.1): üçlük çizgisi görünüyorsa 2/3 kararı çizgiye göre, kalibrasyonsuz (karar 2026-12-15).
 //
 // Kamera sabit olduğu için yay bir kez aranır: oyuncuların silindiği medyan karede çizgi pikselleri
@@ -30,6 +30,8 @@ export type ThreeArc = {
   support: number;
   /** Çizgiler koyu mu (açık zeminde siyah çizgi). Saha yönü aranırken aynı maske kullanılır. */
   dark?: boolean;
+  /** Görülen kısmın sehimi (çember genişliği cinsinden; düz parça ≈ 0). */
+  bowRim?: number;
 };
 
 export type ArcDetectOptions = {
@@ -54,9 +56,11 @@ export type ArcDetectOptions = {
   minMajorRim?: number;
   /** Yayın görülen kısmının çizgi pikseliyle kaplı payı (gerçek yay neredeyse kesintisiz; parça birleşimleri değil). */
   minContinuity?: number;
+  /** Görülen yayın sehimi ≥ bu × çember genişliği (düz kenarlara oturan dev elipsleri eler). */
+  minBowRim?: number;
 };
 
-const DEF: Required<ArcDetectOptions> = { ridgeT: 25, maxSat: 60, minSize: 150, minSpanRim: 12, maxFitPx: 1.5, polarity: 'both', minDropRim: 4, maxOffRim: 4, minMajorRim: 10, minContinuity: 0.75 };
+const DEF: Required<ArcDetectOptions> = { ridgeT: 25, maxSat: 60, minSize: 150, minSpanRim: 12, maxFitPx: 1.5, polarity: 'both', minDropRim: 4, maxOffRim: 4, minMajorRim: 10, minContinuity: 0.75, minBowRim: 0.23 };
 
 // ---------- doğrusal cebir (3x3) ----------
 
@@ -259,6 +263,48 @@ function thickness(xs: number[], ys: number[]): number {
  * piksel sayısı (≤ 2 boş dilim boşluk, ≤ 22 dilim = 220°). Üçlük yayı potanın bir yanında tek kavistir; dip çizgiyle
  * yayı ya da iki ayrı çizgiyi birleştiren elipsler böylece düşük puan alır.
  */
+/**
+ * Yayın görülen kısmının sehimi (piksel): pikseller ana eksenlerine döndürülüp y = a·u² + b·u + c oturtulur,
+ * sehim = |a|·(L/2)² (L: görülen uzunluk). Düz parça ≈ 0; çizgi kalınlığı ve gürültüden etkilenmez.
+ */
+function bow(q: Conic, c: Vec2, cov: boolean[], xs: number[], ys: number[]): number {
+  const px: number[] = [], py: number[] = [];
+  for (let k = 0; k < xs.length; k++) {
+    const p = { x: xs[k]!, y: ys[k]! };
+    if (conicDistance(q, p) > 2) continue;
+    const b = Math.floor(((Math.atan2(p.y - c.y, p.x - c.x) + Math.PI) / (2 * Math.PI)) * 36) % 36;
+    if (cov[b]) { px.push(p.x); py.push(p.y); }
+  }
+  const n = px.length;
+  if (n < 6) return 0;
+  let mx = 0, my = 0;
+  for (let k = 0; k < n; k++) { mx += px[k]!; my += py[k]!; }
+  mx /= n; my /= n;
+  let sxx = 0, sxy = 0, syy = 0;
+  for (let k = 0; k < n; k++) { const dx = px[k]! - mx, dy = py[k]! - my; sxx += dx * dx; sxy += dx * dy; syy += dy * dy; }
+  const th = 0.5 * Math.atan2(2 * sxy, sxx - syy), ct = Math.cos(th), st = Math.sin(th);
+  // u: çizgi boyunca, v: dik; v = a u² + b u + c en küçük kareler (normal denklemler)
+  let s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, t0 = 0, t1 = 0, t2 = 0, lo = Infinity, hi = -Infinity;
+  for (let k = 0; k < n; k++) {
+    const dx = px[k]! - mx, dy = py[k]! - my, u = dx * ct + dy * st, v = -dx * st + dy * ct, u2 = u * u;
+    s0++; s1 += u; s2 += u2; s3 += u2 * u; s4 += u2 * u2; t0 += v; t1 += u * v; t2 += u2 * v;
+    if (u < lo) lo = u;
+    if (u > hi) hi = u;
+  }
+  const sol = solve3([s4, s3, s2, s3, s2, s1, s2, s1, s0], [t2, t1, t0]);
+  if (!sol) return 0;
+  const half = (hi - lo) / 2;
+  return Math.abs(sol[0]) * half * half;
+}
+
+function solve3(m: number[], r: number[]): [number, number, number] | null {
+  const det = (a: number[]) => a[0]! * (a[4]! * a[8]! - a[5]! * a[7]!) - a[1]! * (a[3]! * a[8]! - a[5]! * a[6]!) + a[2]! * (a[3]! * a[7]! - a[4]! * a[6]!);
+  const d = det(m);
+  if (Math.abs(d) < 1e-12) return null;
+  const col = (i: number) => m.map((v, k) => (k % 3 === i ? r[(k / 3) | 0]! : v));
+  return [det(col(0)) / d, det(col(1)) / d, det(col(2)) / d];
+}
+
 function arcScore(q: Conic, xs: number[], ys: number[], step: number, tol: number): { score: number; lo: number; hi: number; bins: boolean[] } {
   const c = conicCenter(q);
   const none = { score: 0, lo: 0, hi: 0, bins: new Array<boolean>(36).fill(false) };
@@ -352,7 +398,7 @@ export function detectThreeArc(rgb: Uint8Array, w: number, h: number, rim: Box, 
     if (a && (!best || a.score > best.score)) best = { ...a, dark };
   }
   if (!best) return null;
-  return { conic: best.conic, center: best.center, coverage: best.coverage, spanPx: best.spanPx, fitPx: best.fitPx, support: best.support, dark: !!best.dark };
+  return { conic: best.conic, center: best.center, coverage: best.coverage, spanPx: best.spanPx, fitPx: best.fitPx, support: best.support, dark: !!best.dark, bowRim: best.bowRim };
 }
 
 function detectInMask(mask: Uint8Array, w: number, h: number, rim: Box, o: Required<ArcDetectOptions>): (ThreeArc & { score: number }) | null {
@@ -401,8 +447,11 @@ function detectInMask(mask: Uint8Array, w: number, h: number, rim: Box, o: Requi
     if (upper > 1) continue;
     const cont = continuity(q, c, cov, pool, w, h);
     if (cont < o.minContinuity) continue;
+    // Kavis: görülen kısım düz bir çizgiyle de açıklanıyorsa (ufuk, çit dibi, boyalı alan kenarı) yay değildir.
+    const bowRim = bow(q, c, cov, xs, ys) / rimW;
+    if (bowRim < o.minBowRim) continue;
     const score = run.score * cont * cont;
-    if (!best || score > best.score) best = { conic: q, center: c, coverage: cov, spanPx: arcSpan, fitPx: fit, support, score };
+    if (!best || score > best.score) best = { conic: q, center: c, coverage: cov, spanPx: arcSpan, fitPx: fit, support, bowRim, score };
   }
   return best;
 }

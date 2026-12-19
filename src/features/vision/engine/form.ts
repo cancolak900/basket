@@ -1,4 +1,4 @@
-// OTOMATİK KOPYA: hoopsight/engine/src/form.ts @ 0dcc603. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/form.ts @ 927d7d4. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Brief §4.4: şut formu, hata odaklı. Motor formu puanlamaz; yalnız kesin hataları söyler.
 // Girdi: şutörün bırakıştan önceki poz dizisi (COCO-17, görüntü pikseli) + bırakış anı ve topun yeri.
 //
@@ -69,6 +69,9 @@ export type FormInfo = {
   /** Pozu görülmediği için ölçülemeyen hatalar (hata sayılmaz). */
   unknown: FormErrorId[];
   frames: number;
+  /** Tanı: bırakışa en yakın poz karesinin uzaklığı (ms) ve o karede bilek güvenleri (sol, sağ). */
+  nearRelDt?: number;
+  wristConf?: [number, number];
 };
 
 export type FormResult = { errors: { id: FormErrorId; conf: number }[]; info: FormInfo };
@@ -128,7 +131,18 @@ export function analyzeForm(frames: PoseFrame[], release: { t: number; x: number
   // Atış kolu: bırakışa en yakın karede topa yakın bilek
   let relF: PoseFrame | undefined;
   for (const f of pre) if (!relF || Math.abs(f.t - release.t) < Math.abs(relF.t - release.t)) relF = f;
-  const nearRel = relF && Math.abs(relF.t - release.t) <= cfg.releaseMaxGapMs ? relF : undefined;
+  // Bırakış karesi: ±releaseMaxGapMs içinde bilekleri en iyi görünen (iki bilek görünen önce, sonra bırakışa yakın);
+  // top elden çıkarken bilek bulanıklaşır ve tam o karede güven eşiğin altına düşebilir.
+  const wristsSeen = (f: PoseFrame) => (seen(f, K.lWr) ? 1 : 0) + (seen(f, K.rWr) ? 1 : 0);
+  const nearRel = pre.reduce<PoseFrame | undefined>((b, f) => {
+    if (Math.abs(f.t - release.t) > cfg.releaseMaxGapMs || !wristsSeen(f)) return b;
+    if (!b || wristsSeen(f) > wristsSeen(b) || (wristsSeen(f) === wristsSeen(b) && Math.abs(f.t - release.t) < Math.abs(b.t - release.t))) return f;
+    return b;
+  }, undefined);
+  if (relF) {
+    info.nearRelDt = Math.round(relF.t - release.t);
+    info.wristConf = [Math.round((relF.kps[K.lWr]?.[2] ?? 0) * 100) / 100, Math.round((relF.kps[K.rWr]?.[2] ?? 0) * 100) / 100];
+  }
   let arm: 'l' | 'r' | undefined;
   if (nearRel) {
     const dl = seen(nearRel, K.lWr) ? Math.hypot(nearRel.kps[K.lWr]![0] - release.x, nearRel.kps[K.lWr]![1] - release.y) : Infinity;

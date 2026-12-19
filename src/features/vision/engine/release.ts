@@ -1,4 +1,4 @@
-// OTOMATİK KOPYA: hoopsight/engine/src/release.ts @ 0dcc603. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/release.ts @ 927d7d4. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // Bırakma açısı, hızı, yüksekliği ve bırakma süresi (Ball AI'daki gibi). Kamera şutörün arkasında: görüntüde top
 // neredeyse dikey gider, görüntüdeki açı anlamsız. Bu yüzden fizikle:
 //   T  = bırakıştan topun çember yüksekliğine inişine kadar süre (görüntüde top çember hizasına indiği an; o anda
@@ -12,6 +12,11 @@
 import type { TrailPoint } from './balltrack';
 import type { Box } from './roi';
 import type { Vec2 } from './types';
+import type { ReleaseDiag, ReleaseSkip } from './debuglog';
+
+/** 35 mm eşdeğeri köşegene göre (43,27 mm): 4:3 telefon sensöründe uzun kenar 43,27 × 4/5 ≈ 34,6 mm (16:9 video uzun
+ *  kenarı korur). Eskiden 36 mm (3:2 film genişliği) alınıyordu: odak ~%4 küçük çıkıyordu. */
+export const FOCAL35_LONG_EDGE_MM = (43.27 * 4) / 5;
 
 export type ReleaseConfig = {
   g: number;
@@ -34,8 +39,16 @@ export type ReleaseConfig = {
   maxApexRatio: number;
   /** Serbest atış modunda (kalibrasyon yoksa) bırakış noktasının çembere uzaklığı: çizgi 4,225 m + çizginin gerisi. */
   freeThrowDistM: number;
-  /** Odak bilinmiyorsa 35 mm eşdeğeri (telefon ana kamerası ~26 mm). */
+  /** Odak bilinmiyorsa 35 mm eşdeğeri (telefon ana kamerası ~26 mm). Uygulama gerçek odağı `focalPx` ile verir
+   *  (iOS: karedeki iç parametre matrisi). */
   defaultFocal35: number;
+  /** Serbest uçuş sürekliliği: iki gerçek iz noktası arası en uzun boşluk (ms), en büyük top hızı (m/sn, top
+   *  genişliğiyle piksele), ardışık top genişliği oranı; aşılırsa iz orada kesilir (başka top, fileden sonra yer). */
+  maxGapMs: number;
+  maxBallSpeedMps: number;
+  maxWidthRatio: number;
+  /** İnişte adım bu orandan fazla küçülürse (top yavaşladı: çembere değdi, üstünde yuvarlanıyor) serbest uçuş biter. */
+  contactDecel: number;
 };
 
 export const DEFAULT_RELEASE: ReleaseConfig = {
@@ -52,6 +65,10 @@ export const DEFAULT_RELEASE: ReleaseConfig = {
   maxApexRatio: 1.15,
   freeThrowDistM: 4.35,
   defaultFocal35: 26,
+  maxGapMs: 250,
+  maxBallSpeedMps: 18,
+  maxWidthRatio: 1.6,
+  contactDecel: 0.3,
 };
 
 export type ReleaseMetrics = {
@@ -61,6 +78,10 @@ export type ReleaseMetrics = {
   flightMs?: number;
   angleDeg?: number;
   speedMps?: number;
+  /** Topun çembere giriş açısı (halka hizasında, yatayla; derece). Açı ölçülen şutlarda. */
+  entryAngleDeg?: number;
+  /** Topun en yüksek noktası (yerden, metre); açı ölçülen (tepe testi geçen) şutlarda. */
+  peakHeightM?: number;
   releaseHeightM?: number;
   distanceM?: number;
   /** D nereden: saha kalibrasyonu, ya da çember/top boyutu + odak (odak 'assumed' ise tahmini). */
@@ -120,41 +141,81 @@ export function releaseMetrics(
     /** Şutörün bilek yüksekliği dizisi (iki bileğin ortalaması) ve dip toleransı (piksel). Kamera arkadayken top
      *  göğüste tutulurken gövdenin arkasında kalır; toplama anı bileklerden bulunur, yoksa toptan. */
     wrists?: { t: number; y: number }[]; wristTolPx?: number;
+    /** Bırakış pozdan (top yükselişte görülmedi): bırakıştan ilk iz noktasına süreklilik aranmaz. */
+    relFromPose?: boolean;
   },
   cfg: ReleaseConfig = DEFAULT_RELEASE,
+  /** Doldurulursa ölçülemeyen adımın nedeni (hata kaydı). */
+  diag: ReleaseDiag = {},
 ): ReleaseMetrics {
   const out: ReleaseMetrics = {};
+  const skip = (why: ReleaseSkip): ReleaseMetrics => { diag.skip = why; return out; };
   let g = o.wrists?.length ? findGather(o.wrists, rel.t, o.wristTolPx ?? 20, cfg.gatherMaxMs) : undefined;
-  if (g === undefined) g = findGather(trail, rel.t, cfg.gatherTolBall * Math.max(1, rel.w), cfg.gatherMaxMs);
+  diag.gather = g !== undefined ? 'wrists' : 'none';
+  if (g === undefined) {
+    g = findGather(trail, rel.t, cfg.gatherTolBall * Math.max(1, rel.w), cfg.gatherMaxMs);
+    if (g !== undefined) diag.gather = 'ball';
+  }
   if (g !== undefined && rel.t - g >= 100) out.releaseMs = Math.round(rel.t - g);
+  else diag.gather = 'none';
 
   // Uçuş: yalnız serbest uçuş (bırakıştan tepeye, tepeden halka hizasına inene ya da sekene kadar) parabolü; halka
   // hizasına iniş kökü. Çember kutusu fileyi de içerir: halka kutunun üstünde (elips yüksekliği ~0,2 genişlik).
   const rimW = rim.x2 - rim.x1;
   const ringY = rim.y1 + 0.1 * rimW;
-  const post = trail.filter((p) => p.t >= rel.t && p.t <= rel.t + 3000).sort((a, b) => a.t - b.t);
-  if (post.length < 5) return out;
+  const all = trail.filter((p) => p.t >= rel.t && p.t <= rel.t + 3000).sort((a, b) => a.t - b.t);
+  // Süreklilik: boşlukta, imkânsız sıçramada ya da ani boyut değişiminde kes (başka top; fileden sonra yerde görülen top)
+  const post: TrailPoint[] = all.slice(0, 1);
+  for (let i = 1; i < all.length; i++) {
+    const a = post[post.length - 1]!, b = all[i]!;
+    const dt = b.t - a.t;
+    const wAvg = Math.max(1, (a.w + b.w) / 2);
+    const vMax = (cfg.maxBallSpeedMps * wAvg) / cfg.ballDiamM / 1000; // piksel/ms
+    // Top kadrajın üstünden çıkıp yine üstten döndüyse boşluk gerçek uçuştur (tepe kadraj dışında)
+    // (geri girişte dedektör topu biraz geç bulabilir); üst kenarda kutu kesik, boyut güvenilmez
+    const overTop = a.y < 2 * Math.max(1, a.w) && b.y < 5 * Math.max(1, b.w);
+    const atTop = Math.min(a.y, b.y) < 1.5 * Math.max(1, a.w, b.w);
+    const jump = !overTop && Math.hypot(b.x - a.x, b.y - a.y) > vMax * dt + wAvg;
+    const sized = dt <= 100 && !atTop && !a.filled && !b.filled && a.w > 0 && b.w > 0 && Math.max(a.w / b.w, b.w / a.w) > cfg.maxWidthRatio;
+    const first = o.relFromPose && post.length === 1;
+    if (!first && ((dt > cfg.maxGapMs && !overTop) || jump || sized)) {
+      if (post.length === 1) diag.relJump = true;
+      break;
+    }
+    post.push(b);
+  }
+  diag.postPts = post.length;
+  if (diag.relJump) return skip('release_jump');
+  if (post.length < 5) return skip('short_trail');
   let apex = 0;
   for (let i = 1; i < post.length; i++) if (post[i]!.y < post[apex]!.y) apex = i;
-  if (post[apex]!.y >= ringY) return out; // halkanın üstüne çıkmadı
+  if (post[apex]!.y >= ringY) return skip('apex_below_ring');
   let end = apex + 1;
   let low = post[apex]!.y;
   for (let i = apex + 1; i < post.length; i++) {
     const p = post[i]!;
     if (p.y < low - 0.3 * Math.max(1, p.w)) break; // sekme: inişin en alçağından yeniden yükseliyor
+    // Değme: iniş adımı birden küçüldü (yerçekimiyle büyümeliydi): çembere değdi ya da üstünde yuvarlanıyor
+    const atRim = Math.abs(p.y - ringY) < 0.6 * rimW && Math.abs(p.x - (rim.x1 + rim.x2) / 2) < 1.2 * rimW;
+    if (atRim && i >= apex + 2) {
+      const prevDy = post[i - 1]!.y - post[i - 2]!.y, dy = p.y - post[i - 1]!.y;
+      if (prevDy >= 0.08 * Math.max(1, p.w) && dy < cfg.contactDecel * prevDy) break;
+    }
     low = Math.max(low, p.y);
     end = i + 1;
     if (p.y >= ringY) break;
   }
-  if (end - apex < 3) return out;
+  diag.descentPts = end - apex - 1;
+  if (end - apex < 3) return skip('short_descent');
   const q = fitQuad(post.slice(0, end), rel.t);
-  if (!q || q[0] <= 0) return out;
+  if (!q || q[0] <= 0) return skip('bad_fit');
   const rimY = ringY;
   const [a, b, c] = q;
   const disc = b * b - 4 * a * (c - rimY);
-  if (disc <= 0) return out;
+  if (disc <= 0) return skip('bad_fit');
   const T = (-b + Math.sqrt(disc)) / (2 * a); // inen kol (y aşağı pozitif)
-  if (!(T > 0.3 && T < 3)) return out;
+  diag.flightMs = Math.round(T * 1000);
+  if (!(T > 0.3 && T < 3)) return skip('flight_out_of_range');
   out.flightMs = Math.round(T * 1000);
 
   // Bırakış yüksekliği: ayak ile top arası, şutörün derinliğindeki ölçekle (top genişliği: bırakışta eller örtebilir,
@@ -175,16 +236,18 @@ export function releaseMetrics(
     const i0 = ic[Math.floor(ic.length / 2)]!;
     if (i0 > 0) wRel = 1 / i0;
   }
-  if (!feet.length || wRel <= 0) return out;
+  if (!feet.length || wRel <= 0) return skip('no_feet');
   const footY = Math.max(...feet.map((p) => p.y));
   const h = ((footY - rel.y) * cfg.ballDiamM) / wRel + cfg.ankleHeightM;
-  out.releaseHeightM = Math.round(h * 100) / 100;
+  diag.heightM = Math.round(h * 100) / 100;
+  // Aralık dışıysa (yanlış ayak ya da top) yükseklik olaya yazılmaz
+  if (h >= cfg.minReleaseHeightM && h <= cfg.maxReleaseHeightM) out.releaseHeightM = diag.heightM;
 
   // Yatay mesafe
   let D = o.distanceM;
   if (D !== undefined) out.distanceSource = o.distanceSource ?? 'court';
   else {
-    const f = o.focalPx ?? (Math.max(o.imageW, o.imageH) * cfg.defaultFocal35) / 36;
+    const f = o.focalPx ?? (Math.max(o.imageW, o.imageH) * cfg.defaultFocal35) / FOCAL35_LONG_EDGE_MM;
     const zRim = (f * cfg.rimDiamM) / rimW, zRel = (f * cfg.ballDiamM) / wRel;
     const cx = o.imageW / 2;
     const xRim = (((rim.x1 + rim.x2) / 2 - cx) * cfg.rimDiamM) / rimW, xRel = ((rel.x - cx) * cfg.ballDiamM) / wRel;
@@ -192,7 +255,7 @@ export function releaseMetrics(
     out.distanceSource = o.focalPx ? 'size_focal' : 'size_assumed_focal';
   }
   out.distanceM = Math.round(D * 100) / 100;
-  if (h < cfg.minReleaseHeightM || h > cfg.maxReleaseHeightM || !(D > 0.5)) return out;
+  if (h < cfg.minReleaseHeightM || h > cfg.maxReleaseHeightM || !(D > 0.5)) return skip('height_out_of_range');
 
   const vy = (cfg.rimHeightM - h + (cfg.g * T * T) / 2) / T;
   out.apexM = Math.round((h + (vy * vy) / (2 * cfg.g)) * 100) / 100;
@@ -204,10 +267,14 @@ export function releaseMetrics(
   const yA = c - (b * b) / (4 * a);
   out.apexImgM = Math.round((cfg.rimHeightM + ((ringY - yA) * cfg.rimDiamM) / rimW * (zApexU / zRimU)) * 100) / 100;
   const ratio = out.apexM / out.apexImgM;
-  if (ratio < cfg.minApexRatio || ratio > cfg.maxApexRatio) return out;
+  diag.apexRatio = Math.round(ratio * 100) / 100;
+  if (ratio < cfg.minApexRatio || ratio > cfg.maxApexRatio) return skip('apex_mismatch');
 
   const vx = D / T;
   out.angleDeg = Math.round((Math.atan2(vy, vx) * 180) / Math.PI * 10) / 10;
   out.speedMps = Math.round(Math.hypot(vx, vy) * 10) / 10;
+  // Giriş: halka hizasında dikey hız g·T − vy (aşağı), yatay hız aynı
+  out.entryAngleDeg = Math.round((Math.atan2(cfg.g * T - vy, vx) * 180) / Math.PI * 10) / 10;
+  out.peakHeightM = out.apexM;
   return out;
 }

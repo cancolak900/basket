@@ -1,4 +1,4 @@
-// OTOMATİK KOPYA: hoopsight/engine/src/config.ts @ 0dcc603. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
+// OTOMATİK KOPYA: hoopsight/engine/src/config.ts @ 927d7d4. Elle düzenlemeyin; tools/app/sync_engine.sh ile güncelleyin.
 // config/engine.json şeması. Motor dosya okumaz; yapılandırmayı çağıran verir (worklet uyumu).
 
 export type ZoneAngle = { name: string; from: number; to: number };
@@ -21,7 +21,7 @@ export type EngineConfig = {
     lineUncertainM: number;
     imageTestRangeM: number;
   };
-  made: { minConfidence: number; rimTimeoutMs: number; maxBallRimRatio: number; ballLostMs: number; netMotionMin: number; maxJumpRim: number };
+  made: { minConfidence: number; rimTimeoutMs: number; maxBallRimRatio: number; ballLostMs: number; netMotionMin: number; maxJumpRim: number; suspectScore?: number; suspectRimRatio?: [number, number] };
   shot: { minTrackPoints: number; windowMs: number; cooldownMs: number };
   drift: { maxPx: number; autoCorrectMaxPx: number };
   rimTrack: { alpha: number; jumpFrames: number; maxShift: number };
@@ -34,6 +34,8 @@ export type EngineConfig = {
   shotType?: import('./shottype').ShotTypeConfig;
   /** Brief §4.4 form hatası eşikleri (yoksa DEFAULT_FORM). */
   form?: import('./form').FormConfig;
+  /** Iska nedeni eşikleri (yoksa DEFAULT_MISS). */
+  miss?: Partial<import('./miss').MissConfig>;
   /** Bırakma ölçüleri (fizik sabitleri ve aralıklar). */
   release?: Partial<import('./release').ReleaseConfig>;
   roi: RoiSettings & { tiers?: Record<string, Partial<RoiTier>> };
