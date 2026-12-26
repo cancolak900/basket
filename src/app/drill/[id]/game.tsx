@@ -12,6 +12,8 @@ import { Text } from '@/components/ui/text';
 import { drillTarget, findDrill, formatDuration, useDrillBest, useDrillGame, useDrillRecords, type Drill } from '@/features/drills/drills';
 import { useLandscape } from '@/features/play/use-orientation';
 import { visionTestEnabled } from '@/features/vision/flags';
+import { RotateToLandscapeWarning } from '@/features/vision/rotate-warning';
+import { useDevicePosture } from '@/features/vision/use-device-posture';
 import { VisionCameraLayer } from '@/features/vision/vision-camera';
 import { useTheme } from '@/theme/theme-provider';
 
@@ -34,6 +36,14 @@ function DrillGame({ d }: { d: Drill }) {
   const g = useDrillGame(d, { external: visionTestEnabled });
   const best = useDrillBest(d.id);
   const finish = useDrillRecords((s) => s.finish);
+  // Kamera yatay dururken çalışır: telefon dik durursa oyun duraklar ve "yatay çevir" uyarısı çıkar
+  const { posture, rotation } = useDevicePosture(visionTestEnabled);
+  const portrait = visionTestEnabled && posture === 'portrait';
+
+  useEffect(() => {
+    if (portrait && g.phase === 'playing') g.pause();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [portrait, g.phase]);
 
   useEffect(() => {
     if (g.phase !== 'finished') return;
@@ -166,6 +176,8 @@ function DrillGame({ d }: { d: Drill }) {
           </View>
         </View>
       ) : null}
+
+      {portrait ? <RotateToLandscapeWarning rotation={rotation} onQuit={() => router.back()} /> : null}
     </View>
   );
 }

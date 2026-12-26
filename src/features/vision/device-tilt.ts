@@ -1,5 +1,8 @@
 import { Accelerometer } from 'expo-sensors';
 import { useEffect, useRef, useState } from 'react';
+import { Platform } from 'react-native';
+
+import { gravityFromSensor } from './posture';
 
 // Telefonun eğimi (brief §4.0 adım 3): ivmeölçerden yerçekimi yönü -> arka kameranın aşağı bakış açısı (pitch)
 // ve yatırması (roll). Ekran yatay (landscape) varsayılır; görüntünün "aşağısı" cihazın ±x ekseni boyuncadır.
@@ -33,7 +36,8 @@ export function useDeviceTilt(active = true): Tilt | null {
       if (!ok || cancelled) return;
       Accelerometer.setUpdateInterval(100);
       sub = Accelerometer.addListener((g) => {
-        const t = tiltFromGravity(g);
+        // Android'de expo-sensors ters işaretli: iOS işaretine çevir (eskiden Android'de eğim ters ölçülüyordu)
+        const t = tiltFromGravity(gravityFromSensor(g, Platform.OS));
         if (!t) return;
         const b = buf.current;
         b.push(t);

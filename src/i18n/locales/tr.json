@@ -140,7 +140,9 @@
     "tapToPause": "Duraklatmak için ekrana dokun",
     "devSimLost": "Simüle: seni göremiyorum",
     "devSimMoved": "Simüle: telefon oynadı",
-    "devFinish": "Simüle: bitir"
+    "devFinish": "Simüle: bitir",
+    "rotateTitle": "Telefonu yatay çevir",
+    "rotateBody": "Tüm sahayı ve topun yayını görmek için telefon yatay durmalı. Oyun yatay olunca devam eder."
   },
   "result": {
     "title": "Sonuç",

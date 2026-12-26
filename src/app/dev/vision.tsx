@@ -9,6 +9,8 @@ import { useLandscape } from '@/features/play/use-orientation';
 import { type FocalSource } from '@/features/vision/camera-focal';
 import { useShootingCamera } from '@/features/vision/shooting-camera';
 import { useDeviceTilt } from '@/features/vision/device-tilt';
+import { RotateToLandscapeWarning } from '@/features/vision/rotate-warning';
+import { useDevicePosture } from '@/features/vision/use-device-posture';
 import { sampleArc, type CourtCalibration, type FormErrorId, type PositionCode, type ShotType } from '@/features/vision/engine';
 import { visionTestEnabled } from '@/features/vision/flags';
 import { frameToScreen, screenToFrame } from '@/features/vision/geometry';
@@ -40,6 +42,7 @@ export default function DevVision() {
   const { device, zoom, displayZoom, mainFocal35 } = useShootingCamera();
   const { width: vw, height: vh } = useWindowDimensions();
   const tilt = useDeviceTilt();
+  const { posture, rotation } = useDevicePosture();
   const setCourtRef = useRef<(c: CourtCalibration | null) => void>(() => {});
   const camera = useMemo(() => ({ tilt, focal35: mainFocal35, zoom: displayZoom }), [tilt, mainFocal35, displayZoom]);
   // Saha kalibrasyonu motorun çözdüğü odağı kullanır (iOS: iç parametreler); kalibrasyon kareleri ref üzerinden
@@ -243,6 +246,7 @@ export default function DevVision() {
         />
         <Btn label="Kapat" onPress={() => router.back()} />
       </View>
+      {posture === 'portrait' ? <RotateToLandscapeWarning rotation={rotation} onQuit={() => router.back()} /> : null}
     </View>
   );
 }
