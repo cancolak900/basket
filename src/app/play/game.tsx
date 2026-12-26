@@ -18,6 +18,8 @@ import { useMockGame } from '@/features/game/use-mock-game';
 import { mmss, zonesSummary } from '@/features/play/format';
 import { useLandscape } from '@/features/play/use-orientation';
 import { visionTestEnabled } from '@/features/vision/flags';
+import { RotateToLandscapeWarning } from '@/features/vision/rotate-warning';
+import { useDevicePosture } from '@/features/vision/use-device-posture';
 import { VisionCameraLayer } from '@/features/vision/vision-camera';
 import { useTheme } from '@/theme/theme-provider';
 
@@ -41,6 +43,14 @@ function Game({ p, training }: { p: Playable; training?: string }) {
   const setLast = useAttempt((s) => s.setLast);
   const takeSession = useAttempt((s) => s.takeSession);
   const isC = p.type === 'CHALLENGE';
+  // Kamera yatay dururken çalışır: telefon dik durursa oyun duraklar ve "yatay çevir" uyarısı çıkar
+  const { posture, rotation } = useDevicePosture(visionTestEnabled);
+  const portrait = visionTestEnabled && posture === 'portrait';
+
+  useEffect(() => {
+    if (portrait && g.phase === 'playing') g.pause();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [portrait, g.phase]);
 
   useEffect(() => {
     if (g.phase === 'finished') {
@@ -209,6 +219,8 @@ function Game({ p, training }: { p: Playable; training?: string }) {
           </View>
         </View>
       ) : null}
+
+      {portrait ? <RotateToLandscapeWarning rotation={rotation} onQuit={() => router.back()} /> : null}
     </View>
   );
 }
