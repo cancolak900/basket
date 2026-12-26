@@ -39,10 +39,13 @@ export function VisionCameraLayer({ onShot }: { onShot: (e: ShotEvent) => void }
             ? `Görüntü işleme hatası: ${v.error ?? ''}`
             : null;
 
+  // Kamera yönü telefonun fiziksel duruşundan (orientationSource="device"): "interface" yalnızca telefon fiziksel olarak
+  // dönünce güncelleniyor; ekran yataya kodla (expo-screen-orientation) geçince kamera dik yönde takılı kalıyordu (dik 9:16
+  // kare, cover ile ortasından kırpılıp yakınlaştırılmış görünüyordu, model de gerilmiş kare görüyordu).
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
       {hasPermission && device ? (
-        <Camera style={StyleSheet.absoluteFill} device={device} zoom={zoom} isActive outputs={[v.frameOutput]} resizeMode="contain" orientationSource="interface" />
+        <Camera style={StyleSheet.absoluteFill} device={device} zoom={zoom} isActive outputs={[v.frameOutput]} resizeMode="contain" orientationSource="device" />
       ) : (
         <View style={[StyleSheet.absoluteFill, styles.black]} />
       )}

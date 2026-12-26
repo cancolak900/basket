@@ -125,7 +125,7 @@ export default function DevVision() {
 
   return (
     <View style={styles.flex}>
-      <Camera style={StyleSheet.absoluteFill} device={device} zoom={zoom} isActive outputs={[v.frameOutput]} resizeMode="contain" orientationSource="interface" />
+      <Camera style={StyleSheet.absoluteFill} device={device} zoom={zoom} isActive outputs={[v.frameOutput]} resizeMode="contain" orientationSource="device" />
       <Pressable
         style={StyleSheet.absoluteFill}
         onPress={(e) => {
