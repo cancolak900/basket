@@ -89,6 +89,10 @@ const POSE_EVERY_MS = 66;
 const vuOrder = createSynchronizable(false);
 /** Kamera iç parametre matrisinden odak / uzun kenar (yalnız iOS; 0 = henüz yok). */
 const focalSync = createSynchronizable(0);
+// JS geri basıncı: işlenmeyi bekleyen kare varken (gönderildiği an, ms) yenisi işlenmez. Yoksa JS bir kareyi kareler arası
+// süreden uzun işlediğinde kuyruk sınırsız büyüyor, arayüz donuyor (dokunuş çalışmıyor, kamera açık kalıyor).
+const jsPendingAt = createSynchronizable(0);
+const JS_PENDING_MAX_MS = 1500;
 
 export function useBasketVision(
   opts: {
@@ -238,7 +242,7 @@ export function useBasketVision(
   );
 
   // JS tarafı: birleştir, kalibre et, motoru besle
-  const handleFrame = useCallback(
+  const handleFrameInner = useCallback(
     (f: Omit<FrameDets, 'poses'> & { poses?: Pose[]; cropDets: Detection[]; fullDets: Detection[]; ballDets: Detection[]; cropUsed: CropRect | null; arcFrame?: Uint8Array }) => {
       if (!t0.current) t0.current = f.t;
       const t = f.t - t0.current;
@@ -307,6 +311,16 @@ export function useBasketVision(
     },
     [applyCrop, applyBallCrop, collectArcFrame, manual, reset, startWithRim],
   );
+  const handleFrame = useCallback(
+    (f: Parameters<typeof handleFrameInner>[0]) => {
+      try {
+        handleFrameInner(f);
+      } finally {
+        jsPendingAt.setBlocking(0);
+      }
+    },
+    [handleFrameInner],
+  );
 
   const detectFull = fullDet.detectObjectsWorklet;
   const detectCrop = cropReady.detectObjectsWorklet;
@@ -333,6 +347,9 @@ export function useBasketVision(
       try {
         if (detectFull == null || detectCrop == null || resizer == null) return;
         const now = Date.now();
+        // JS önceki kareyi bitirmediyse bu kare atlanır (çıkarım da yapılmaz)
+        const pending = jsPendingAt.getDirty();
+        if (pending && now - pending < JS_PENDING_MAX_MS) return;
         const W = frame.width;
         const H = frame.height;
         // Her karede: yakınlaştırma ya da lens değişirse eski matris kalmasın
@@ -428,6 +445,7 @@ export function useBasketVision(
             ms.pose = Date.now() - s3;
           }
         }
+        jsPendingAt.setBlocking(now);
         scheduleOnRN(handleFrame, { t: now, w: W, h: H, dets: [], poses, fullDets, cropDets, ballDets, cropUsed: c, ms, ...(arcFrame ? { arcFrame } : {}) });
       } catch {
         // tek kare hatası hattı durdurmasın
