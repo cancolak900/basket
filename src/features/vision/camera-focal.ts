@@ -8,6 +8,10 @@ import { Platform } from 'react-native';
  * 2. `device`: cihazın 35 mm karşılığı odağı (VisionCamera `focalLength`, iOS 26+). Android'de bu alan lensin gerçek
  *    milimetresi (ör. 5,6 mm), sensör boyu verilmediği için 35 mm karşılığına çevrilemez: kullanılmaz.
  * 3. `assumed`: tipik ana kamera 26 mm.
+ *
+ * Yakınlaştırma (`zoom`, ekrandaki oran; ör. 0,7): 2 ve 3 ana lensin odağı × oran. İç parametre matrisi yalnızca bu
+ * beklenen değerle tutarlıysa (±%30) kullanılır: yakınlaştırma uygulanmadan önceki karenin matrisi ya da lens geçişi
+ * açıları yanlış verir (duyarlılık ~1°/mm).
  */
 export type FocalSource = 'intrinsics' | 'device' | 'assumed';
 export type Focal = { px: number; f35: number; source: FocalSource };
@@ -27,11 +31,16 @@ export function deviceFocal35(focalLength: number | undefined): number | undefin
  * @param ratio iç parametre matrisinden odak / uzun kenar (fx / max(w, h)); yoksa 0 ya da undefined
  * @param focal35 cihazın 35 mm karşılığı (deviceFocal35'ten geçmiş)
  */
-export function resolveFocal(o: { ratio?: number; focal35?: number }, w: number, h: number): Focal {
+export function resolveFocal(o: { ratio?: number; focal35?: number; zoom?: number }, w: number, h: number): Focal {
   const long = Math.max(w, h);
-  if (o.ratio && sane35(o.ratio * F35_LONG_EDGE_MM)) return { px: o.ratio * long, f35: o.ratio * F35_LONG_EDGE_MM, source: 'intrinsics' };
-  if (sane35(o.focal35)) return { px: (o.focal35 / F35_LONG_EDGE_MM) * long, f35: o.focal35, source: 'device' };
-  return { px: (ASSUMED_FOCAL35 / F35_LONG_EDGE_MM) * long, f35: ASSUMED_FOCAL35, source: 'assumed' };
+  const z = o.zoom && o.zoom > 0 ? o.zoom : 1;
+  const base = sane35(o.focal35) ? o.focal35 : undefined;
+  const expected = (base ?? ASSUMED_FOCAL35) * z;
+  const fromMatrix = o.ratio ? o.ratio * F35_LONG_EDGE_MM : undefined;
+  if (fromMatrix !== undefined && sane35(fromMatrix) && fromMatrix > expected / 1.3 && fromMatrix < expected * 1.3) {
+    return { px: o.ratio! * long, f35: fromMatrix, source: 'intrinsics' };
+  }
+  return { px: (expected / F35_LONG_EDGE_MM) * long, f35: expected, source: base !== undefined ? 'device' : 'assumed' };
 }
 
 /** Karedeki iç parametre matrisinden (sütun öncelikli 3x3) odak / uzun kenar; yoksa 0. Worklet içinde çağrılır. */

@@ -96,8 +96,9 @@ export function useBasketVision(
     /** Her işlenen karede (birleştirilmiş tespitler + motorun izlediği çember); ör. saha kalibrasyonu. */
     onFrame?: (f: { t: number; w: number; h: number; dets: Detection[] }, rim: Calibration['rim'] | undefined) => void;
     active?: boolean;
-    /** Telefon eğimi ve odak uzaklığı: yay bulununca konum için saha kalibrasyonu (pota altı adımı olmadan). */
-    camera?: { tilt: Tilt | null; focal35?: number };
+    /** Telefon eğimi, ana lensin 35 mm odağı ve ekrandaki yakınlaştırma (ör. 0,7): bırakış ölçüleri ve yaydan saha
+     *  kalibrasyonu (pota altı adımı olmadan) için. */
+    camera?: { tilt: Tilt | null; focal35?: number; zoom?: number };
   } = {},
 ) {
   const models = useBundledDetectors();
@@ -120,7 +121,7 @@ export function useBasketVision(
   const cameraRef = useRef(opts.camera);
   const [focal, setFocal] = useState<Focal | null>(null);
   const currentFocal = useCallback(
-    (w: number, h: number) => resolveFocal({ ratio: focalSync.getDirty(), focal35: deviceFocal35(cameraRef.current?.focal35) }, w, h),
+    (w: number, h: number) => resolveFocal({ ratio: focalSync.getDirty(), focal35: deviceFocal35(cameraRef.current?.focal35), zoom: cameraRef.current?.zoom }, w, h),
     [],
   );
   useEffect(() => {
@@ -334,10 +335,9 @@ export function useBasketVision(
         const now = Date.now();
         const W = frame.width;
         const H = frame.height;
-        if (focalSync.getDirty() === 0) {
-          const r = intrinsicRatio(frame.cameraIntrinsicMatrix, W, H);
-          if (r) focalSync.setBlocking(r);
-        }
+        // Her karede: yakınlaştırma ya da lens değişirse eski matris kalmasın
+        const fr = intrinsicRatio(frame.cameraIntrinsicMatrix, W, H);
+        if (fr && fr !== focalSync.getDirty()) focalSync.setBlocking(fr);
         const c = cropSync.getDirty();
         const bcrop = ballCropSync.getDirty();
         const ms = { full: 0, crop: 0, copy: 0, ball: 0, pose: 0 };

@@ -2,11 +2,12 @@ import { Redirect, router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { setTelemetryEnabled } from 'react-native-executorch';
-import { Camera, useCameraDevice, useCameraPermission } from 'react-native-vision-camera';
+import { Camera, useCameraPermission } from 'react-native-vision-camera';
 
 import { Text } from '@/components/ui/text';
 import { useLandscape } from '@/features/play/use-orientation';
-import { deviceFocal35, type FocalSource } from '@/features/vision/camera-focal';
+import { type FocalSource } from '@/features/vision/camera-focal';
+import { useShootingCamera } from '@/features/vision/shooting-camera';
 import { useDeviceTilt } from '@/features/vision/device-tilt';
 import { sampleArc, type CourtCalibration, type FormErrorId, type PositionCode, type ShotType } from '@/features/vision/engine';
 import { visionTestEnabled } from '@/features/vision/flags';
@@ -36,16 +37,16 @@ const COLORS: Record<string, string> = { ball: '#FF5A1F', rim: '#3BE37A', player
 export default function DevVision() {
   useLandscape();
   const { hasPermission, requestPermission } = useCameraPermission();
-  const device = useCameraDevice('back');
+  const { device, zoom, displayZoom, mainFocal35 } = useShootingCamera();
   const { width: vw, height: vh } = useWindowDimensions();
   const tilt = useDeviceTilt();
   const setCourtRef = useRef<(c: CourtCalibration | null) => void>(() => {});
-  const camera = useMemo(() => ({ tilt, focal35: device?.focalLength }), [tilt, device?.focalLength]);
+  const camera = useMemo(() => ({ tilt, focal35: mainFocal35, zoom: displayZoom }), [tilt, mainFocal35, displayZoom]);
   // Saha kalibrasyonu motorun çözdüğü odağı kullanır (iOS: iç parametreler); kalibrasyon kareleri ref üzerinden
   const feedRef = useRef<CourtFeed | null>(null);
   const onFrame = useCallback<CourtFeed>((f, rim) => feedRef.current?.(f, rim), []);
   const v = useBasketVision({ onFrame, camera });
-  const cc = useCourtCalibration({ tilt, focal35: v.focal?.f35 ?? deviceFocal35(device?.focalLength), onCalibrated: (c) => setCourtRef.current(c) });
+  const cc = useCourtCalibration({ tilt, focal35: v.focal?.f35 ?? (mainFocal35 !== undefined ? mainFocal35 * displayZoom : undefined), onCalibrated: (c) => setCourtRef.current(c) });
   useEffect(() => {
     feedRef.current = cc.feed;
   }, [cc.feed]);
@@ -121,7 +122,7 @@ export default function DevVision() {
 
   return (
     <View style={styles.flex}>
-      <Camera style={StyleSheet.absoluteFill} device={device} isActive outputs={[v.frameOutput]} resizeMode="cover" orientationSource="interface" />
+      <Camera style={StyleSheet.absoluteFill} device={device} zoom={zoom} isActive outputs={[v.frameOutput]} resizeMode="contain" orientationSource="interface" />
       <Pressable
         style={StyleSheet.absoluteFill}
         onPress={(e) => {
@@ -180,7 +181,7 @@ export default function DevVision() {
         </View>
         {debug ? (<>
         <Text variant="label/s" style={styles.white}>
-          {v.modelVersion} · {fps} kare/sn · odak {v.focal ? `${Math.round(v.focal.f35)} mm (${FOCAL_TR[v.focal.source]})` : '–'} · tam {ms?.full ?? 0} ms · kırpıntı {ms?.crop ?? 0} ms · kopya {ms?.copy ?? 0} ms · poz {ms?.pose ?? 0} ms
+          {v.modelVersion} · {fps} kare/sn · {displayZoom.toFixed(1).replace('.', ',')}x · odak {v.focal ? `${Math.round(v.focal.f35)} mm (${FOCAL_TR[v.focal.source]})` : '–'} · tam {ms?.full ?? 0} ms · kırpıntı {ms?.crop ?? 0} ms · kopya {ms?.copy ?? 0} ms · poz {ms?.pose ?? 0} ms
         </Text>
         <Text variant="label/s" style={styles.white}>Motor: {v.engineState?.phase ?? '-'}</Text>
         <Text variant="label/s" style={styles.white}>

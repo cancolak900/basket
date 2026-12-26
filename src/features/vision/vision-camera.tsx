@@ -1,11 +1,12 @@
 import { useEffect, useMemo } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { setTelemetryEnabled } from 'react-native-executorch';
-import { Camera, useCameraDevice, useCameraPermission } from 'react-native-vision-camera';
+import { Camera, useCameraPermission } from 'react-native-vision-camera';
 
 import { Text } from '@/components/ui/text';
 
 import type { ShotEvent } from './engine';
+import { useShootingCamera } from './shooting-camera';
 import { useBasketVision } from './use-basket-vision';
 import { VisionOverlay } from './vision-overlay';
 
@@ -17,9 +18,9 @@ setTelemetryEnabled(false);
 
 export function VisionCameraLayer({ onShot }: { onShot: (e: ShotEvent) => void }) {
   const { hasPermission, requestPermission } = useCameraPermission();
-  const device = useCameraDevice('back');
-  // Odak: iOS'ta karedeki iç parametrelerden, yoksa cihazın 35 mm karşılığından (bırakış açısı ve yüksekliği için)
-  const camera = useMemo(() => ({ tilt: null, focal35: device?.focalLength }), [device?.focalLength]);
+  // Ultra geniş lensli arka kamera, 0,7x (tüm sahayı görsün); odak: karedeki iç parametreler ya da ana lens × oran
+  const { device, zoom, displayZoom, mainFocal35 } = useShootingCamera();
+  const camera = useMemo(() => ({ tilt: null, focal35: mainFocal35, zoom: displayZoom }), [mainFocal35, displayZoom]);
   const v = useBasketVision({ onShot, camera });
   const { width, height } = useWindowDimensions();
 
@@ -41,7 +42,7 @@ export function VisionCameraLayer({ onShot }: { onShot: (e: ShotEvent) => void }
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
       {hasPermission && device ? (
-        <Camera style={StyleSheet.absoluteFill} device={device} isActive outputs={[v.frameOutput]} resizeMode="cover" orientationSource="interface" />
+        <Camera style={StyleSheet.absoluteFill} device={device} zoom={zoom} isActive outputs={[v.frameOutput]} resizeMode="contain" orientationSource="interface" />
       ) : (
         <View style={[StyleSheet.absoluteFill, styles.black]} />
       )}
