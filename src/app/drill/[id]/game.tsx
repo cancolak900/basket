@@ -13,8 +13,10 @@ import { drillTarget, findDrill, formatDuration, useDrillBest, useDrillGame, use
 import { useLandscape } from '@/features/play/use-orientation';
 import { visionTestEnabled } from '@/features/vision/flags';
 import { RotateToLandscapeWarning } from '@/features/vision/rotate-warning';
+import { useShotLog } from '@/features/vision/shot-log';
 import { useDevicePosture } from '@/features/vision/use-device-posture';
 import { VisionCameraLayer } from '@/features/vision/vision-camera';
+import { fmtSec } from '@/features/vision/vision-overlay';
 import { useTheme } from '@/theme/theme-provider';
 
 const W = '#FFFFFF';
@@ -39,6 +41,18 @@ function DrillGame({ d }: { d: Drill }) {
   // Kamera yatay dururken çalışır: telefon dik durursa oyun duraklar ve "yatay çevir" uyarısı çıkar
   const { posture, rotation } = useDevicePosture(visionTestEnabled);
   const portrait = visionTestEnabled && posture === 'portrait';
+  // Motorun şut olayları (sağ paneldeki ortalamalar ve sonuç ekranındaki şut analizi); her yeni oyunda sıfırdan
+  const shotLog = useShotLog();
+  useEffect(() => {
+    shotLog.reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const avg = (xs: (number | undefined)[]) => {
+    const v = xs.filter((x): x is number => x != null);
+    return v.length ? v.reduce((a, b) => a + b, 0) / v.length : undefined;
+  };
+  const avgAngle = avg(shotLog.events.map((e) => e.release?.angleDeg));
+  const avgRelease = avg(shotLog.events.map((e) => e.release?.releaseMs));
 
   useEffect(() => {
     if (portrait && g.phase === 'playing') g.pause();
@@ -66,7 +80,12 @@ function DrillGame({ d }: { d: Drill }) {
 
   return (
     <View style={styles.flex}>
-      {visionTestEnabled ? <VisionCameraLayer onShot={(e) => g.shot(e.made)} /> : <CameraScene width={width} height={height} />}
+      {visionTestEnabled ? <VisionCameraLayer
+          onShot={(e) => {
+            if (g.phase === 'playing') shotLog.add(e);
+            g.shot(e.made);
+          }}
+        /> : <CameraScene width={width} height={height} />}
       <Pressable style={StyleSheet.absoluteFill} accessibilityLabel={t('game.tapToPause')} onPress={g.pause} />
 
       <View style={styles.tag} pointerEvents="none">
@@ -131,6 +150,26 @@ function DrillGame({ d }: { d: Drill }) {
             {d.kind === 'fixed' ? `${g.shots}/${drillTarget(d)}` : String(g.shots)}
           </Text>
         </View>
+        {avgAngle !== undefined ? (
+          <View style={styles.baseline}>
+            <Text variant="label/s" style={{ color: colors['game/miss'] }}>
+              {t('drill.avgAngle')}
+            </Text>
+            <Text variant="numeric" style={styles.white}>
+              {`${Math.round(avgAngle)}°`}
+            </Text>
+          </View>
+        ) : null}
+        {avgRelease !== undefined ? (
+          <View style={styles.baseline}>
+            <Text variant="label/s" style={{ color: colors['game/miss'] }}>
+              {t('drill.avgRelease')}
+            </Text>
+            <Text variant="numeric" style={styles.white}>
+              {`${fmtSec(avgRelease)} sn`}
+            </Text>
+          </View>
+        ) : null}
         {recordLine ? (
           <Text variant="body/s" style={{ color: colors['game/miss'] }}>
             {recordLine}

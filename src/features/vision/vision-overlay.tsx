@@ -3,7 +3,7 @@ import Svg, { Circle, Defs, Ellipse, G, Line, Path, RadialGradient, Rect, Stop }
 
 import { Text } from '@/components/ui/text';
 
-import type { FormErrorId, PositionCode, ShotEvent, TrailPoint } from './engine';
+import type { FormErrorId, MissInfo, MissKind, PositionCode, ShotEvent, TrailPoint } from './engine';
 import { frameToScreen, type Box } from './geometry';
 import type { FrameDets } from './use-basket-vision';
 
@@ -20,6 +20,20 @@ const POSITION_TR: Record<PositionCode, string> = {
 };
 const FORM_TR: Record<FormErrorId, string> = { no_knee_bend: 'Diz bükülmedi', no_elbow_bend: 'Dirsek bükülmedi', two_hand_push: 'İki elle itti' };
 const TYPE_TR: Partial<Record<ShotEvent['shotType'], string>> = { layup: 'Turnike', dunk: 'Smaç', free_throw: 'Serbest atış' };
+const MISS_TR: Partial<Record<MissKind, string>> = { airball: 'Hava topu', left: 'Soldan kaçtı', right: 'Sağdan kaçtı', short: 'Kısa', long: 'Uzun', rim_out: 'Çemberden döndü' };
+
+/** Iska nedeni (bilinmiyorsa undefined); çemberden dönende yönü de söyler. */
+export function missLabel(m: MissInfo | undefined): string | undefined {
+  if (!m || m.kind === 'unknown') return undefined;
+  if (m.kind === 'rim_out') return (m.dx ?? 0) > 0.2 ? 'Çemberin sağından döndü' : (m.dx ?? 0) < -0.2 ? 'Çemberin solundan döndü' : MISS_TR.rim_out;
+  return MISS_TR[m.kind];
+}
+/** Sonuç ekranındaki ıska nedeni dağılımı için (yönsüz). */
+export const missKindLabel = (k: string) => MISS_TR[k as MissKind] ?? k;
+export const formLabel = (id: string) => FORM_TR[id as FormErrorId] ?? id;
+/** Odak bilinmeyip varsayıldıysa açılar tahmini: canlı sitedeki gibi '*' ile. */
+const est = (r: ShotEvent['release']) => (r?.distanceSource === 'size_assumed_focal' ? '*' : '');
+export const fmtSec = (ms: number) => (ms / 1000).toFixed(2).replace('.', ',');
 
 type Props = {
   frame: FrameDets | null;
@@ -148,11 +162,16 @@ export function VisionOverlay({ frame, liveTrail, rim, last, viewW, viewH, skele
 /** Çemberin üstünde süzülen şut kartı: sonuç + bilgi çipleri. */
 function ShotCard({ ev, anchor, viewW, opacity, showResult }: { ev: ShotEvent; anchor: { cx: number; cy: number; ry: number }; viewW: number; opacity: number; showResult: boolean }) {
   const chips: { label: string; tone?: 'warn' | 'accent' }[] = [];
+  const miss = ev.made ? undefined : missLabel(ev.miss);
+  if (miss) chips.push({ label: miss, tone: 'warn' });
   if (ev.points === 2 || ev.points === 3) chips.push({ label: `${ev.points} sayı`, tone: 'accent' });
   if (TYPE_TR[ev.shotType]) chips.push({ label: TYPE_TR[ev.shotType]! });
   if (ev.position?.code) chips.push({ label: POSITION_TR[ev.position.code] });
-  if (ev.release?.angleDeg != null) chips.push({ label: `Açı ${Math.round(ev.release.angleDeg)}°` });
-  if (ev.release?.releaseMs != null) chips.push({ label: `Bırakış ${(ev.release.releaseMs / 1000).toFixed(2).replace('.', ',')} sn` });
+  const r = ev.release;
+  if (r?.angleDeg != null) chips.push({ label: `Açı ${Math.round(r.angleDeg)}°${est(r)}` });
+  if (r?.releaseMs != null) chips.push({ label: `Bırakış ${fmtSec(r.releaseMs)} sn` });
+  if (r?.entryAngleDeg != null) chips.push({ label: `Giriş ${Math.round(r.entryAngleDeg)}°${est(r)}` });
+  if (r?.peakHeightM != null) chips.push({ label: `Tepe ${r.peakHeightM.toFixed(1).replace('.', ',')} m` });
   for (const f of ev.form ?? []) chips.push({ label: FORM_TR[f.id], tone: 'warn' });
   if (!showResult && !chips.length) return null;
   const W = Math.min(420, viewW - 24);
@@ -238,9 +257,9 @@ export function ReleaseGauge({ ev, now }: { ev?: ShotEvent; now: number }) {
         {tip ? <Line x1={cx} y1={cy} x2={tip.x} y2={tip.y} stroke={C.white} strokeWidth={3} strokeLinecap="round" /> : null}
         <Circle cx={cx} cy={cy} r={4} fill={C.white} />
       </Svg>
-      <Text variant="numeric" style={{ color: C.make }}>{a !== undefined ? `${Math.round(r.angleDeg!)}°` : '–'}</Text>
+      <Text variant="numeric" style={{ color: C.make }}>{a !== undefined ? `${Math.round(r.angleDeg!)}°${est(r)}` : '–'}</Text>
       {r.releaseMs != null ? (
-        <Text variant="label/s" style={{ color: C.white }}>{`Bırakış ${(r.releaseMs / 1000).toFixed(2).replace('.', ',')} sn`}</Text>
+        <Text variant="label/s" style={{ color: C.white }}>{`Bırakış ${fmtSec(r.releaseMs)} sn`}</Text>
       ) : null}
     </View>
   );

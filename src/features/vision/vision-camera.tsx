@@ -8,7 +8,7 @@ import { Text } from '@/components/ui/text';
 import type { ShotEvent } from './engine';
 import { useShootingCamera } from './shooting-camera';
 import { useBasketVision } from './use-basket-vision';
-import { VisionOverlay } from './vision-overlay';
+import { ReleaseGauge, VisionOverlay } from './vision-overlay';
 
 // Oyun ekranının gerçek kamera katmanı (deneysel, visionTestEnabled): CameraScene yer tutucusunun yerine geçer.
 // Şutları hoopsight motoru sayar ve onShot ile oyun motoruna verir. Bölge kararı saha kalibrasyonu gelene kadar
@@ -60,6 +60,10 @@ export function VisionCameraLayer({ onShot }: { onShot: (e: ShotEvent) => void }
           showResult={false}
         />
       ) : null}
+      {/* Bırakış açısı göstergesi: şuttan sonra 2,6 sn sol altta */}
+      <View style={styles.gauge}>
+        <ReleaseGauge ev={v.events[v.events.length - 1]} now={v.frame?.t ?? 0} />
+      </View>
       {msg ? (
         <View style={styles.pill}>
           <Text variant="label/m" style={styles.white}>
@@ -74,5 +78,6 @@ export function VisionCameraLayer({ onShot }: { onShot: (e: ShotEvent) => void }
 const styles = StyleSheet.create({
   black: { backgroundColor: '#05070F' },
   white: { color: '#FFFFFF' },
+  gauge: { position: 'absolute', left: 60, bottom: 16 },
   pill: { position: 'absolute', top: 16, alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, backgroundColor: 'rgba(0,0,0,0.6)' },
 });

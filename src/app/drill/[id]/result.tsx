@@ -11,6 +11,8 @@ import { Tag } from '@/components/ui/tag';
 import { Text } from '@/components/ui/text';
 import { drillTarget, findDrill, formatDuration, useDrillRecords } from '@/features/drills/drills';
 import { usePortrait } from '@/features/play/use-orientation';
+import { ShotAnalysis } from '@/features/vision/shot-analysis';
+import { visionTestEnabled } from '@/features/vision/flags';
 
 /** İdman oyunu sonucu: ana değer (süre ya da basket), sayaçlar ve kişisel rekor. */
 export default function DrillResult() {
@@ -61,6 +63,7 @@ export default function DrillResult() {
             : t('drill.previousMakes', { made: prev.made, detail: d.kind === 'timed' ? t('drill.shotsCount', { count: prev.shots }) : formatDuration(prev.timeMs) })}
         </Text>
       ) : null}
+      {visionTestEnabled ? <ShotAnalysis /> : null}
       <Text variant="body/s" color="text/tertiary">
         {t('drill.mockNote')}
       </Text>
