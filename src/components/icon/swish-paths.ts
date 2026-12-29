@@ -2,6 +2,7 @@
 // Stil: ana renkte 2 px yuvarlak uçlu çizgi (w), ana renkte dolu parça (f), anlamlı tek parça vurgu renginde (o: çizgi,
 // d: dolu küçük nokta). under: vurgunun altından geçen çizgi (zemin renginde ince boşlukla çizilir).
 // "settings" ve "bell": Material Symbols (Apache-2.0) settings/notifications çizgi ikonları, turuncu parça eklendi.
+// "sword": Material Symbols (Apache-2.0) swords, ağırlık 200; sağ alttaki kılıcın sapı vurgu renginde.
 // Bu dosyada olmayan ikonlar henüz eski setten (paths.ts, Remix Icon) çizilir; gruplar halinde taşınıyor.
 
 export type SwishIcon = { w?: string[]; f?: string[]; o?: string[]; d?: string[]; under?: string; wOpacity?: number };
@@ -31,7 +32,7 @@ export const swishIcons: Partial<Record<string, SwishIcon>> = {
   "timer": {"w":["M12 21a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15Z","M9.5 2.8h5M18.6 6.6l1.3-1.3"],"o":["M12 13.5V9.6"]},
   "target": {"w":["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z","M12 16.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Z"],"d":["M12 10.4a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2Z"]},
   "trophy": {"w":["M8 4h8v5a4 4 0 0 1-8 0V4Z","M8 6H5.5a2.5 2.5 0 0 0 2.7 3.7M16 6h2.5a2.5 2.5 0 0 1-2.7 3.7","M12 13v4"],"o":["M8.5 20h7"]},
-  "sword": {"w":["M4 4l12 12M16.5 16.5l3.5 3.5","M20 4L8 16M7.5 16.5L4 20"],"o":["M13.8 18.2l4.4-4.4","M5.8 13.8l4.4 4.4"]},
+  "sword": {"f":["M21 5.477L9.958 16.538L10.698 17.273Q11.158 17.733 11.158 18.410Q11.158 19.087 10.698 19.546L10.421 19.823L8.221 17.623L5.162 20.677Q4.919 20.919 4.596 20.919Q4.273 20.919 4.031 20.677L3.204 19.850Q2.962 19.608 2.962 19.285Q2.962 18.962 3.204 18.719L6.258 15.660L4.058 13.460L4.335 13.183Q4.794 12.723 5.471 12.723Q6.148 12.723 6.608 13.183L7.361 13.942L18.423 2.900L21 2.900L21 5.477ZM9.250 15.825L20 5.075L20 3.900L18.825 3.900L8.075 14.650L9.250 15.825Z","M7.642 10.139L3 5.477L3 2.900L5.577 2.900L10.200 7.542L9.506 8.231L5.175 3.900L4 3.900L4 5.075L8.350 9.425L7.642 10.139Z"],"d":["M18.838 20.696L15.779 17.642L13.579 19.842L13.302 19.566Q12.842 19.106 12.842 18.429Q12.842 17.752 13.302 17.292L17.392 13.202Q17.852 12.742 18.529 12.742Q19.206 12.742 19.666 13.202L19.942 13.479L17.742 15.679L20.796 18.738Q21.039 18.981 21.039 19.304Q21.039 19.627 20.796 19.869L19.969 20.696Q19.727 20.939 19.404 20.939Q19.081 20.939 18.838 20.696Z"]},
   "share": {"w":["M8.5 10H7a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-1.5"],"o":["M12 3.5v10","M8.5 7L12 3.5 15.5 7"]},
   "download": {"w":["M5 19.5h14"],"o":["M12 4v10.5","M7.8 10.5l4.2 4.2 4.2-4.2"]},
   "image": {"w":["M6 4.5h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2Z","M4.5 16.5l4.5-4.5 3.5 3.5 2.5-2.5 4.5 4.5"],"d":["M15.5 7a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z"]},
