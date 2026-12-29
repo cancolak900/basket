@@ -38,7 +38,7 @@ export function Icon({ name, size = 24, color = 'text/primary', rawColor, accent
   }
   const accToken: ColorToken = accent === undefined || accent === 'same' ? 'brand/primary' : accent;
   // Durum renkleri (yeşil/kırmızı) ve renkli zemindeki ikonlar tek renk.
-  const mono = accent === 'same' || (accent === undefined && (rawColor !== undefined || color === 'brand/primary-on' || color.startsWith('state/') || color.startsWith('game/')));
+  const mono = accent === 'same' || (accent === undefined && (rawColor !== undefined || color === 'brand/primary-on' || color === 'text/on-accent' || color === 'text/inverse' || color.startsWith('state/') || color.startsWith('game/')));
   const acc = mono ? main : colors[accToken];
   const line = { fill: 'none', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
   return (
