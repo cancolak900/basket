@@ -9,7 +9,7 @@ import { useTheme } from '@/theme/theme-provider';
 /** Rota adı → etiket ve ikon. Aktif sekmede Fill ikon (docs/04-tasarim.md §6). */
 const TABS: Record<string, { label: string; icon: IconName; activeIcon: IconName }> = {
   '(play)': { label: 'tabs.play', icon: 'basketball', activeIcon: 'basketball-fill' },
-  '(rankings)': { label: 'tabs.rankings', icon: 'trophy', activeIcon: 'trophy-fill' },
+  '(rankings)': { label: 'tabs.rankings', icon: 'leaderboard', activeIcon: 'leaderboard-fill' },
   '(duels)': { label: 'tabs.duels', icon: 'duel', activeIcon: 'duel-fill' },
   '(training)': { label: 'tabs.training', icon: 'cone', activeIcon: 'cone-fill' },
 };
