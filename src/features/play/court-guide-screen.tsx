@@ -14,6 +14,7 @@ import { SectionHeader } from '@/components/ui/section-header';
 import { SegmentControl } from '@/components/ui/segment-control';
 import { Text } from '@/components/ui/text';
 import { useTheme } from '@/theme/theme-provider';
+import { fonts } from '@/theme/typography';
 
 type Step = { title: string; body: string };
 type Tip = { icon: IconName; body: string };
@@ -64,9 +65,9 @@ export function CourtGuideScreen({ initialLight }: { initialLight: CourtLight })
           <Card style={styles.list}>
             {steps.map((s, i) => (
               <View key={s.title} style={[styles.step, i > 0 && { borderTopWidth: 1, borderTopColor: colors['border/subtle'] }]}>
-                <View style={[styles.stepNo, { backgroundColor: colors['brand/primary'] }]}>
-                  <Text variant="label/m" color="brand/primary-on">
-                    {i + 1}
+                <View style={styles.stepNo}>
+                  <Text variant="title/l" color="brand/primary" style={styles.stepNoText}>
+                    {String(i + 1).padStart(2, '0')}
                   </Text>
                 </View>
                 <View style={styles.stepText}>
@@ -138,7 +139,8 @@ const styles = StyleSheet.create({
   intro: { paddingHorizontal: 4 },
   list: { paddingHorizontal: 16 },
   step: { flexDirection: 'row', gap: 14, paddingVertical: 16 },
-  stepNo: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
+  stepNo: { width: 34, alignItems: 'center' },
+  stepNoText: { fontFamily: fonts.barlowExtraBold, fontSize: 30, lineHeight: 30, letterSpacing: 0, marginTop: -2 },
   stepText: { flex: 1, gap: 4 },
   tip: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12 },
   checks: { padding: 16, gap: 4 },
