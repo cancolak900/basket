@@ -17,9 +17,9 @@ export function Checkbox({ checked, onChange, children, accessibilityLabel }: { 
       <View
         style={[
           styles.box,
-          { backgroundColor: checked ? colors['text/primary'] : colors['surface/raised'], borderColor: checked ? colors['text/primary'] : colors['text/tertiary'] },
+          { backgroundColor: checked ? colors['brand/primary'] : colors['surface/raised'], borderColor: checked ? colors['brand/primary'] : colors['text/tertiary'] },
         ]}>
-        {checked ? <Icon name="check" size={16} color="text/inverse" /> : null}
+        {checked ? <Icon name="check" size={16} color="brand/primary-on" /> : null}
       </View>
       <View style={styles.label}>{children}</View>
     </Pressable>
