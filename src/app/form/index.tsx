@@ -87,7 +87,7 @@ function ModeOption({ icon, title, sub, selected, onPress }: { icon: IconName; t
           {sub}
         </Text>
       </View>
-      <Icon name={selected ? 'check-circle' : 'circle'} size={24} color={selected ? 'brand/primary' : 'text/tertiary'} />
+      <Icon name={selected ? 'check-circle' : 'circle'} size={24} color={selected ? 'text/primary' : 'text/tertiary'} />
     </Pressable>
   );
 }

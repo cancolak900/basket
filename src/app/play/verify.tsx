@@ -96,7 +96,7 @@ export default function Verify() {
         </View>
         {warning && step > 1 ? (
           <View style={styles.warn}>
-            <Icon name="warning" size={20} rawColor="#FF5A1F" />
+            <Icon name="warning" size={22} rawColor="#FFFFFF" accent="brand/primary" />
             <Text variant="body/m" style={[styles.white, styles.flex1]}>
               {t('setup.zoneMissingHint', { name: p.name })}
             </Text>
@@ -104,7 +104,7 @@ export default function Verify() {
         ) : null}
         {preWarn && step > 3 ? (
           <View style={[styles.preWarn]} accessibilityRole="alert">
-            <Icon name={preWarn.icon} size={20} rawColor="#FF5A1F" />
+            <Icon name={preWarn.icon} size={22} rawColor="#FFFFFF" accent="brand/primary" />
             <Text variant="body/m" style={[styles.white, styles.flex1]}>
               {t(preWarn.key)}
             </Text>
@@ -136,5 +136,5 @@ const styles = StyleSheet.create({
   panelPortrait: { right: 16, left: 16, width: undefined, top: undefined },
   checks: { gap: 10 },
   warn: { flexDirection: 'row', gap: 10, alignItems: 'center' },
-  preWarn: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', padding: 10, backgroundColor: '#0B0B0F' },
+  preWarn: { flexDirection: 'row', gap: 12, alignItems: 'flex-start', paddingVertical: 4 },
 });

@@ -15,7 +15,7 @@ export function HudIconButton({ icon, label, onPress }: { icon: IconName; label:
   const { colors } = useTheme();
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={[styles.iconBtn, { backgroundColor: colors['surface/hud'] }]}>
-      <Icon name={icon} size={24} rawColor={WHITE} />
+      <Icon name={icon} size={24} rawColor={WHITE} accent="brand/primary" />
     </Pressable>
   );
 }
@@ -47,10 +47,11 @@ export type CheckState = 'done' | 'pending' | 'fail';
 /** Figma: Check Item. Fail rengi state/error tanımlanana kadar game/invalid. */
 export function CheckItem({ state, label }: { state: CheckState; label: string }) {
   const icon: IconName = state === 'done' ? 'check-circle' : state === 'fail' ? 'close-circle' : 'loader';
-  const color = state === 'done' ? '#C6FF3D' : state === 'fail' ? '#FF5A1F' : '#CBD5E1';
+  // Beyaz çizgi + turuncu vurgu (tik, çarpı, dönen çeyrek); bekleyen soluk
+  const color = state === 'pending' ? '#CBD5E1' : WHITE;
   return (
     <View style={styles.check} accessibilityLabel={label} accessibilityState={{ checked: state === 'done' }}>
-      <Icon name={icon} size={22} rawColor={color} />
+      <Icon name={icon} size={22} rawColor={color} accent="brand/primary" />
       <Text variant="body/l" style={{ color: state === 'pending' ? '#CBD5E1' : WHITE }}>
         {label}
       </Text>

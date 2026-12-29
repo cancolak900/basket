@@ -207,8 +207,8 @@ function Game({ p, training }: { p: Playable; training?: string }) {
       {g.alert === 'phoneMoved' ? (
         <View style={[StyleSheet.absoluteFill, styles.center, { backgroundColor: colors['surface/hud'] }]}>
           <View style={[styles.modal, { backgroundColor: colors['surface/raised'] }]}>
-            <View style={[styles.alertIcon, { backgroundColor: colors['brand/primary-subtle'] }]}>
-              <Icon name="smartphone" size={30} color="brand/primary" />
+            <View style={styles.alertIcon}>
+              <Icon name="smartphone" size={40} color="text/primary" bg="surface/raised" />
             </View>
             <Text variant="title/l">{t('game.phoneMovedTitle')}</Text>
             <Text variant="body/m" color="text/secondary" style={styles.centerText}>

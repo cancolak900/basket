@@ -100,8 +100,8 @@ export default function Result() {
         </View>
 
         {save === 'saved' && rankCard ? (
-          <View style={[styles.rank, { backgroundColor: colors['brand/primary-subtle'], borderColor: colors['border/subtle'] }]}>
-            <Icon name="trophy" size={28} color="brand/primary" />
+          <View style={styles.rank}>
+            <Icon name="trophy" size={32} color="text/primary" />
             <View style={styles.flex}>
               <Text variant="title/s">{t('result.rankUp', { city: rankCard.city, rank: rankCard.rank })}</Text>
               <Text variant="body/s" color="state/success">
@@ -147,7 +147,7 @@ const styles = StyleSheet.create({
   gap8: { gap: 8 },
   row: { flexDirection: 'row', gap: 12 },
   baseline: { flexDirection: 'row', alignItems: 'baseline', gap: 6 },
-  rank: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderWidth: 1 },
+  rank: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
   court: { alignItems: 'center', paddingVertical: 10 },
   status: { flexDirection: 'row', gap: 6, alignItems: 'flex-start' },
   banner: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 10 },

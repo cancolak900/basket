@@ -48,7 +48,7 @@ export default function Training() {
       <View style={styles.points}>
         {points.map(([icon, text]) => (
           <View key={text} style={styles.point}>
-            <Icon name={icon} size={22} color="brand/primary" />
+            <Icon name={icon} size={22} color="text/primary" />
             <Text variant="body/m" style={styles.flex}>
               {text}
             </Text>
